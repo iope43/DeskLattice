@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <Version>0.2.0-preview.2</Version>
+    <AssemblyName>DeskLattice</AssemblyName>
+    <RootNamespace>DeskFlow</RootNamespace>
+    <Product>DeskLattice</Product>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <!-- WPF owns startup. PerMonitorV2 must be active before the first HWND. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>DeskFlow.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DeskFlow.Checks" />
+    <Using Include="System" />
+    <Using Include="System.Collections.Generic" />
+    <Using Include="System.Linq" />
+    <Using Include="System.IO" />
+    <Using Include="System.Threading.Tasks" />
+    <Using Include="DeskFlow.Models" />
+  </ItemGroup>
+</Project>

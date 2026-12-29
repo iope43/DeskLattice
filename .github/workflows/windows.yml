@@ -1,0 +1,91 @@
+name: Windows preview and signing
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Package mode
+        type: choice
+        options: [unsigned, signed]
+        required: true
+        default: unsigned
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    environment: ${{ inputs.mode == 'signed' && 'signing' || 'build' }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test and publish from a clean checkout
+        id: build
+        run: ./eng/build.ps1 -CI
+      - name: Check signing configuration
+        if: inputs.mode == 'signed'
+        env:
+          SUBJECT: ${{ vars.SIGNPATH_SIGNER_SUBJECT }}
+          ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          POLICY: ${{ vars.SIGNPATH_POLICY_SLUG }}
+        run: |
+          if ($env:GITHUB_REF_TYPE -ne 'tag') { throw 'Signed builds require a version tag' }
+          foreach ($value in $env:SUBJECT,$env:ORG,$env:PROJECT,$env:POLICY) {
+            if ([string]::IsNullOrWhiteSpace($value)) { throw 'Incomplete SignPath configuration' }
+          }
+      - name: Upload only the two project binaries for signing
+        if: inputs.mode == 'signed'
+        id: input
+        uses: actions/upload-artifact@v7
+        with:
+          name: signing-input-${{ github.run_attempt }}
+          path: |
+            artifacts/${{ steps.build.outputs.version }}/app/DeskLattice.exe
+            artifacts/${{ steps.build.outputs.version }}/app/DeskLattice.dll
+          if-no-files-found: error
+          retention-days: 1
+      - name: Request approved SignPath signatures
+        if: inputs.mode == 'signed'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.input.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - name: Verify publisher, timestamp and unpacked app
+        if: inputs.mode == 'signed'
+        env:
+          EXPECTED: ${{ vars.SIGNPATH_SIGNER_SUBJECT }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          foreach ($ext in 'exe','dll') {
+            Copy-Item "signed/DeskLattice.$ext" "artifacts/$env:VERSION/app/" -Force -ErrorAction Stop
+          }
+          ./eng/package.ps1 -Mode signed -ExpectedSigner $env:EXPECTED
+      - name: Explicitly unsigned preview
+        if: inputs.mode == 'unsigned'
+        run: ./eng/package.ps1 -Mode unsigned
+      - name: Keep verified files as workflow artifacts only
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: DeskLattice-${{ steps.build.outputs.version }}-win-x64-${{ inputs.mode }}
+          path: artifacts/${{ steps.build.outputs.version }}/ready/*
+          if-no-files-found: error
+          retention-days: 14
