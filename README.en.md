@@ -94,7 +94,7 @@ If a player does not report its position, DeskLattice can estimate it. Seeking m
 <details>
 <summary>Sources, translation services, and caching</summary>
 
-Online sources include LRCLIB, Musixmatch, NetEase Cloud Music, QQ Music, and Kugou. You can also configure a custom source. Musixmatch requires an API key. Availability and lyric formats vary by provider.
+Online sources are off by default and must be enabled manually. They include LRCLIB, Musixmatch, NetEase Cloud Music, QQ Music, and Kugou, and you can also configure a custom source. Musixmatch requires an API key. Availability and lyric formats vary by provider. Third-party lyric endpoints are provided strictly for personal study and local desktop display; DeskLattice does not download audio or redistribute lyrics from its own servers. All lyric copyrights belong to their respective owners and platforms—please contact the maintainer if any source should be removed.
 
 Under **Translation → Auto-Translate**, choose a target language or follow the display language.
 
