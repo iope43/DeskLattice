@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Test and publish from a clean checkout
+      - name: Test and publish single-file app from a clean checkout
         id: build
         run: ./eng/build.ps1 -CI
       - name: Check signing configuration
@@ -46,18 +46,16 @@ jobs:
           foreach ($value in $env:SUBJECT,$env:ORG,$env:PROJECT,$env:POLICY) {
             if ([string]::IsNullOrWhiteSpace($value)) { throw 'Incomplete SignPath configuration' }
           }
-      - name: Upload only the two project binaries for signing
+      - name: Upload single-file binary for signing
         if: inputs.mode == 'signed'
-        id: input
+        id: input_app
         uses: actions/upload-artifact@v7
         with:
-          name: signing-input-${{ github.run_attempt }}
-          path: |
-            artifacts/${{ steps.build.outputs.version }}/app/DeskLattice.exe
-            artifacts/${{ steps.build.outputs.version }}/app/DeskLattice.dll
+          name: signing-app-input-${{ github.run_attempt }}
+          path: artifacts/${{ steps.build.outputs.version }}/app/DeskLattice.exe
           if-no-files-found: error
           retention-days: 1
-      - name: Request approved SignPath signatures
+      - name: Request approved SignPath signature for DeskLattice.exe
         if: inputs.mode == 'signed'
         uses: signpath/github-action-submit-signing-request@v3
         with:
@@ -65,23 +63,50 @@ jobs:
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
-          github-artifact-id: ${{ steps.input.outputs.artifact-id }}
+          github-artifact-id: ${{ steps.input_app.outputs.artifact-id }}
           wait-for-completion: true
-          output-artifact-directory: signed
-      - name: Verify publisher, timestamp and unpacked app
+          output-artifact-directory: signed-app
+      - name: Verify signed app, build Portable ZIP and unsigned Setup.exe
         if: inputs.mode == 'signed'
         env:
           EXPECTED: ${{ vars.SIGNPATH_SIGNER_SUBJECT }}
           VERSION: ${{ steps.build.outputs.version }}
         run: |
-          foreach ($ext in 'exe','dll') {
-            Copy-Item "signed/DeskLattice.$ext" "artifacts/$env:VERSION/app/" -Force -ErrorAction Stop
-          }
-          ./eng/package.ps1 -Mode signed -ExpectedSigner $env:EXPECTED
-      - name: Explicitly unsigned preview
+          Copy-Item "signed-app/DeskLattice.exe" "artifacts/$env:VERSION/app/DeskLattice.exe" -Force -ErrorAction Stop
+          ./eng/package.ps1 -Mode signed -Stage portable -ExpectedSigner $env:EXPECTED
+      - name: Upload Setup.exe for signing
+        if: inputs.mode == 'signed'
+        id: input_setup
+        uses: actions/upload-artifact@v7
+        with:
+          name: signing-setup-input-${{ github.run_attempt }}
+          path: artifacts/${{ steps.build.outputs.version }}/setup-unsigned/DeskLattice-${{ steps.build.outputs.version }}-win-x64-Setup.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Request approved SignPath signature for Setup.exe
+        if: inputs.mode == 'signed'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.input_setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-setup
+      - name: Verify signed Setup.exe, run silent install/uninstall gate, and write SHA256SUMS
+        if: inputs.mode == 'signed'
+        env:
+          EXPECTED: ${{ vars.SIGNPATH_SIGNER_SUBJECT }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          $setupName = "DeskLattice-$env:VERSION-win-x64-Setup.exe"
+          Copy-Item "signed-setup/$setupName" "artifacts/$env:VERSION/ready/$setupName" -Force -ErrorAction Stop
+          ./eng/package.ps1 -Mode signed -Stage finalize -ExpectedSigner $env:EXPECTED
+      - name: Explicitly unsigned preview (Portable ZIP + Setup EXE)
         if: inputs.mode == 'unsigned'
         run: ./eng/package.ps1 -Mode unsigned
-      - name: Keep verified files as workflow artifacts only
+      - name: Keep verified release files as workflow artifacts only
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:

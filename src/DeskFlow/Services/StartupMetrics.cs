@@ -71,16 +71,16 @@ internal sealed class StartupMetrics
         lock (sync)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"启动入口未核实 · 开机自启{(StartupService.IsEnabled() ? "已开启" : "已关闭")}");
+            sb.AppendLine(I18n.F("diag.header", StartupService.IsEnabled() ? I18n.T("diag.enabled") : I18n.T("diag.disabled")));
             sb.AppendLine(LogonToProcessStartMs is { } lm
-                ? $"会话登录到进程启动：{lm:0} ms"
-                : "会话登录到进程启动：未计入（登录已超过 5 分钟或时间不可用）");
-            foreach (var (key, label) in StageLabels)
+                ? I18n.F("diag.logon_ms", $"{lm:0}")
+                : I18n.T("diag.logon_unknown"));
+            foreach (var (key, localeKey) in StageLabels)
             {
                 if (marks.TryGetValue(key, out var val))
                 {
-                    string extra = notes.TryGetValue(key, out var n) ? $"（{n}）" : "";
-                    sb.AppendLine($"{label}：{val:0.0} ms{extra}");
+                    string extra = notes.TryGetValue(key, out var n) ? $" ({n})" : "";
+                    sb.AppendLine($"{I18n.T(localeKey)}: {val:0.0} ms{extra}");
                 }
             }
             return sb.ToString().TrimEnd();
@@ -93,20 +93,20 @@ internal sealed class StartupMetrics
         "bgIcons", "bgWallpaper", "bgWeather", "bgMedia", "bgAudio"
     ];
 
-    private static readonly (string Key, string Label)[] StageLabels =
+    private static readonly (string Key, string LocaleKey)[] StageLabels =
     [
-        ("config", "配置读取"),
-        ("tray", "托盘就绪"),
-        ("windows", "窗口构建"),
-        ("scan", "桌面扫描"),
-        ("prepare", "替代窗准备"),
-        ("takeover", "接管完成 (ActiveManaged)"),
-        ("firstInteractive", "首屏可操作（含图标等待，上限 1.5 秒）"),
-        ("bgIcons", "后台图标补齐"),
-        ("bgWallpaper", "壁纸主题刷新"),
-        ("bgWeather", "天气初始化"),
-        ("bgMedia", "媒体初始化"),
-        ("bgAudio", "音量初始化")
+        ("config", "diag.stage.config"),
+        ("tray", "diag.stage.tray"),
+        ("windows", "diag.stage.windows"),
+        ("scan", "diag.stage.scan"),
+        ("prepare", "diag.stage.prepare"),
+        ("takeover", "diag.stage.takeover"),
+        ("firstInteractive", "diag.stage.firstInteractive"),
+        ("bgIcons", "diag.stage.bgIcons"),
+        ("bgWallpaper", "diag.stage.bgWallpaper"),
+        ("bgWeather", "diag.stage.bgWeather"),
+        ("bgMedia", "diag.stage.bgMedia"),
+        ("bgAudio", "diag.stage.bgAudio")
     ];
 
     /// <summary>

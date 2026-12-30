@@ -62,8 +62,8 @@ public partial class App
 
     internal void SaveProfileAs()
     {
-        string suggested = $"方案 {layout.Profiles.Count + 1}";
-        if (EditorDialog.NameOf("保存布局存档", suggested) is not { } name) return;
+        string suggested = I18n.F("profiles.default_name", layout.Profiles.Count + 1);
+        if (EditorDialog.NameOf(I18n.T("profiles.save_dialog_title"), suggested) is not { } name) return;
         ProfileService.CaptureCurrent(layout, name);
         profiles?.Reload();
         QueueSave();
@@ -76,11 +76,14 @@ public partial class App
             profiles?.Reload();
             QueueSave();
         }
-        else SaveProfileAs();
+
     }
 
     internal void RecordRecent(string id)
     {
+        SmartDesktop.Record(layout,id,DateTime.UtcNow);
+        if (layout.RecommendFavorites && SmartDesktop.Recommend(layout,Active.Keys.ToHashSet(),DateTime.UtcNow))
+            Dispatcher.InvokeAsync(() => LayoutAndRenderStage(true), System.Windows.Threading.DispatcherPriority.Background);
         layout.RecentItems.RemoveAll(x => x == id);
         layout.RecentItems.Insert(0, id);
         if (layout.RecentItems.Count > 6) layout.RecentItems.RemoveRange(6, layout.RecentItems.Count - 6);
@@ -111,7 +114,7 @@ public partial class App
                 ? bundle.LaunchChain.ToArray() : [new LaunchStep(id, 0)];
             if (steps.Any(s => !Active.ContainsKey(s.ItemId)))
             {
-                Warn("联动项不可用，请检查启动顺序。");
+                Warn(I18n.T("err.chain_unavailable"));
                 return;
             }
             RecordRecent(id);
@@ -123,7 +126,7 @@ public partial class App
     internal void LaunchSystem(SystemItemSpec spec)
     {
         try { ProcessLauncher.OpenSystem(spec); }
-        catch (Exception e) { Warn($"无法打开 {spec.DisplayName}：{e.Message}"); }
+        catch (Exception e) { Warn(I18n.F("err.open_system_failed", spec.LocalizedName, e.Message)); }
     }
 
     internal void RefreshItems()
@@ -133,6 +136,7 @@ public partial class App
         LayoutAndRenderStage(rerenderContent: true);
         spotlight?.Reload();
         inbox?.Reload();
+        tray?.Refresh();
         QueueSave();
     }
 
@@ -242,6 +246,13 @@ public partial class App
     internal void ManageFavoritesInteractive()
     {
         if (EditorDialog.ManageFavorites(this) is not { } updated) return;
+        if (layout.RecommendFavorites)
+        {
+            var keep = updated.Select(FavoritesService.KeyOf).ToHashSet();
+            layout.HiddenSuggestions.UnionWith(layout.Stage.Favorites.Select(FavoritesService.KeyOf).Except(keep));
+            layout.HiddenSuggestions.ExceptWith(keep);
+            layout.SuggestedKeys.Clear();
+        }
         layout.Stage.Favorites = updated;
         layout.Stage.FavoritesInitialized = true;
         LayoutAndRenderStage(rerenderContent: true);
@@ -269,7 +280,7 @@ public partial class App
             var entry = await Task.Run(() =>
             {
                 FileSystemInfo file = Directory.Exists(full) ? new DirectoryInfo(full) : new FileInfo(full);
-                if (!file.Exists) throw new FileNotFoundException("找不到文件", full);
+                if (!file.Exists) throw new FileNotFoundException(I18n.T("err.file_not_found"), full);
                 var root = DesktopScanner.Directories().FirstOrDefault(d => string.Equals(d, Path.GetDirectoryName(full), StringComparison.OrdinalIgnoreCase));
                 var read = DesktopScanner.Inspect(file, root is null ? "external" : "desktop");
                 read.Item.IsExternal = root is null;
@@ -287,7 +298,7 @@ public partial class App
         }
         catch (Exception e)
         {
-            Warn($"无法添加 {Path.GetFileName(path)}：{e.Message}");
+            Warn(I18n.F("err.add_item_failed", Path.GetFileName(path), e.Message));
             return null;
         }
     }
@@ -438,10 +449,45 @@ public partial class App
             return;
         }
         var target = layout.Fences.Find(f => f != fence && f.Id == "files") ?? layout.Fences.First(f => f != fence);
-        if (MessageBox.Show($"删除「{fence.Title}」并将图标归入「{target.Title}」？\n磁盘文件保持原位。", "删除分区",
+        if (MessageBox.Show(I18n.F("dialog.delete_fence_body", I18n.CategoryTitle(fence), I18n.CategoryTitle(target)), I18n.T("dialog.delete_fence_title"),
             MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         Editor.Remove(fence, target);
         RefreshItems();
+    }
+
+    private bool previewOpen;
+    internal void PreviewCategories()
+    {
+        if (previewOpen || !scanned || exiting) return;
+        previewOpen = true;
+        try
+        {
+            bool first = layout.PreviewPending && !overlayShown;
+            var previous = layout.Fences.ToHashSet();
+            bool applied = EditorDialog.Categories(this,first);
+            if (!running || exiting) return;
+            layout.PreviewPending = false;
+            QueueSave();
+            if (!applied) return;
+            foreach (var f in layout.Fences.Where(f=>!previous.Contains(f))) MonitorLayoutService.FindSpace(f,layout.Fences);
+            if (Options.WorkspaceMode == WorkspaceMode.ClassicFences && !previous.SetEquals(layout.Fences))
+            {
+                EnsureClassicFenceWindows();
+                if (overlayShown) ShowActiveModeOverlay();
+            }
+            RefreshItems();
+            if (first && !overlayShown) SetNative(true);
+        }
+        finally { previewOpen = false; }
+    }
+
+    internal void PickCompanions(BundleRecord bundle)
+    {
+        var id = bundle.PrimaryItemId;
+        if (!layout.Items.TryGetValue(id, out var item)) return;
+        var picked = EditorDialog.Pick(this, I18n.F("dialog.pick_companions_for", item.DisplayName),
+            Active.Keys.Where(x => x != id && !bundle.CompanionItemIds.Contains(x)));
+        if (picked.Count > 0) Change(ed => { foreach (var p in picked) ed.Attach(bundle, p); });
     }
 
     internal void Change(Action<LayoutEditor> update)
@@ -452,7 +498,7 @@ public partial class App
 
     internal void AddFence()
     {
-        if (EditorDialog.NameOf("新建分区", "") is not { } title) return;
+        if (EditorDialog.NameOf(Options.WorkspaceMode == WorkspaceMode.ClassicFences ? I18n.T("dialog.new_fence_title") : I18n.T("dialog.new_category_title"), "") is not { } title) return;
         var fence = Editor.Add(title);
         MonitorLayoutService.FindSpace(fence, layout.Fences);
         if (Options.WorkspaceMode == WorkspaceMode.ClassicFences || windows.Count > 0)
@@ -469,7 +515,7 @@ public partial class App
     {
         if (layout.Fences.Count < 2) return;
         var target = layout.Fences.Find(f => f != fence && f.Id == "files") ?? layout.Fences.First(f => f != fence);
-        if (MessageBox.Show($"删除「{fence.Title}」并将图标归入「{target.Title}」？\n磁盘文件保持原位。", "删除分区",
+        if (MessageBox.Show(I18n.F("dialog.delete_fence_body", I18n.CategoryTitle(fence), I18n.CategoryTitle(target)), I18n.T("dialog.delete_fence_title"),
             MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         Editor.Remove(fence, target);
         windows.Remove(window);
@@ -480,7 +526,7 @@ public partial class App
     internal void ForgetExternal(string id)
     {
         if (!layout.Items.TryGetValue(id, out var item) || !item.IsExternal) return;
-        if (MessageBox.Show($"从 DeskLattice 移除「{item.DisplayName}」及其所有配对？\n原文件将保留。", "移除外部图标",
+        if (MessageBox.Show(I18n.F("dialog.remove_external_body", item.DisplayName), I18n.T("dialog.remove_external_title"),
             MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         Editor.ForgetExternal(id);
         Images.Remove(id);
@@ -520,7 +566,7 @@ public partial class App
                 else if (dock) Editor.Dock(found.Id);
                 else Editor.Place(found.Id, destination);
             }
-            catch (Exception e) { Warn($"无法添加 {Path.GetFileName(path)}：{e.Message}"); }
+            catch (Exception e) { Warn(I18n.F("err.add_item_failed", Path.GetFileName(path), e.Message)); }
         }
         RefreshItems();
     }

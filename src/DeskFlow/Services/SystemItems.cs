@@ -1,6 +1,17 @@
 namespace DeskFlow.Services;
 
-internal sealed record SystemItemSpec(string Id, string DisplayName, string ParsingPath);
+internal sealed record SystemItemSpec(string Id, string DisplayName, string ParsingPath)
+{
+    internal string LocalizedName => Id switch
+    {
+        SystemItems.RecycleBinId => I18n.T("sys.recycle_bin"),
+        SystemItems.ThisPcId => I18n.T("sys.this_pc"),
+        SystemItems.UserFilesId => I18n.T("sys.user_files"),
+        SystemItems.ControlPanelId => I18n.T("sys.control_panel"),
+        SystemItems.NetworkId => I18n.T("sys.network"),
+        _ => DisplayName
+    };
+}
 
 internal static class SystemItems
 {

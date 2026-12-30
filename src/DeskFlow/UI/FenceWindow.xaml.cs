@@ -33,7 +33,7 @@ public partial class FenceWindow : Window
         this.fence = fence;
         this.save = save;
         InitializeComponent();
-        Heading.Text = Title = fence.Title;
+        Heading.Text = Title = I18n.CategoryTitle(fence);
         ContextMenu = BuildHeaderMenu();
         ContextMenuOpening += (_, e) =>
         {
@@ -186,7 +186,7 @@ public partial class FenceWindow : Window
     internal void RenderItems(Dictionary<string, Task<BitmapSource?>> images)
     {
         icons = images;
-        Heading.Text = Title = fence.Title;
+        Heading.Text = Title = I18n.CategoryTitle(fence);
         ContextMenu = BuildHeaderMenu();
         Dock.Children.Clear();
         Tiles.Children.Clear();
@@ -289,7 +289,7 @@ public partial class FenceWindow : Window
     {
         var grid = new UniformGrid { Rows = 2, Columns = 2, Width = 42, Height = 42 };
         foreach (var id in ids.Take(4)) grid.Children.Add(CreateIcon(id, 19));
-        var tile = VerticalTile(grid, bundle.Title ?? fence.Title);
+        var tile = VerticalTile(grid, bundle.Title ?? I18n.CategoryTitle(fence));
         tile.MouseLeftButtonUp += (_, e) =>
         {
             if (armed != tile) return;
@@ -316,7 +316,7 @@ public partial class FenceWindow : Window
             e.Handled = true;
         };
         panel.Children.Add(microScroll);
-        var launch = Surface(new TextBlock { Text = "⚡", FontSize = 15, Foreground = Brushes.Gold }, "联动启动");
+        var launch = Surface(new TextBlock { Text = "⚡", FontSize = 15, Foreground = Brushes.Gold }, I18n.T("stage.pair_launch"));
         launch.Padding = new(2, 5, 2, 5);
         launch.Margin = new(0, 0, 3, 0);
         launch.VerticalAlignment = VerticalAlignment.Center;

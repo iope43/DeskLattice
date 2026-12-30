@@ -96,9 +96,10 @@ public partial class App : Application, IDesktopOverlaySurface
 
         try
         {
+            I18n.Initialize(null);
             if (!ProcessIntegrity.CanManageDesktop())
             {
-                MessageBox.Show("当前进程完整性过低或无法验证，已停止启动。请在普通用户目录重新完整解压可信发布包。", "DeskLattice", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(I18n.T("dialog.low_integrity"), I18n.T("app.title"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 Shutdown(5);
                 return;
             }
@@ -118,6 +119,8 @@ public partial class App : Application, IDesktopOverlaySurface
             StartupService.ReconcileExistingEntry();
 
             layout = LayoutStore.Load();
+            I18n.Initialize(layout.Settings.UiLanguage);
+            if (layout.Stage.Sidebar is null) SwapStage(true);
             if (RuleEngine.EnsureFences(layout)) MonitorLayoutService.Reset(layout.Fences);
             SurfaceKit.SyncMenuResources();
             RestoreCachedStagePalette();
@@ -134,7 +137,7 @@ public partial class App : Application, IDesktopOverlaySurface
 
             // Start desktop scan immediately on background thread so it overlaps with window setup & shell baseline checks.
             // Strict P0 gate still holds: PrepareOverlayAsync awaits this exact scan and blocks takeover if it fails.
-            _ = RescanAsync();
+            var initialScan = RescanAsync();
 
             if (Options.WorkspaceMode == WorkspaceMode.ClassicFences)
                 EnsureClassicFenceWindows();
@@ -147,13 +150,15 @@ public partial class App : Application, IDesktopOverlaySurface
             SystemEvents.DisplaySettingsChanged += ScreensChanged;
             hotkey = new HotkeyService(ShowSearch);
             if (!hotkey.Register(Options.SpotlightHotkey))
-                Warn($"{hotkey.Failure}，可从托盘打开速启。");
+                Warn(I18n.F("err.hotkey_fallback", hotkey.Failure));
 
             var bridge = new Win32DesktopBridge(Dispatcher);
             coordinator = new DesktopSessionCoordinator(bridge, this);
             await coordinator.StartAsync(Options.HideNativeDesktopIcons);
             StartDeferredBackgroundServices();
-            if (running && !exiting && !overlayShown && coordinator?.Phase == SessionPhase.FallbackNative)
+            if (layout.PreviewPending && await initialScan && running && !exiting && !overlayShown)
+                PreviewCategories();
+            else if (running && !exiting && !overlayShown && coordinator?.Phase == SessionPhase.FallbackNative)
                 OpenSettings();
         }
         catch (Exception ex)
@@ -198,6 +203,7 @@ public partial class App : Application, IDesktopOverlaySurface
         weather.AutoLocated += city => OnUi(() =>
         {
             if (!running || !layout.Stage.Weather.AutoLocate) return;
+            layout.Stage.Weather.WindowsLocation = true;
             layout.Stage.Weather.LastAutoCityName = city.Name;
             layout.Stage.Weather.LastAutoLatitude = city.Latitude;
             layout.Stage.Weather.LastAutoLongitude = city.Longitude;
@@ -271,7 +277,19 @@ public partial class App : Application, IDesktopOverlaySurface
             entries.RemoveAll(e => e.Item.IsExternal && !layout.Items.ContainsKey(e.Item.Id));
             var known = layout.Items.Keys.ToHashSet();
             var active = DesktopScanner.Align(layout, entries);
+            var existingFences = layout.Fences.ToHashSet();
             RuleEngine.Assign(layout, active.Values.Select(e => e.Item));
+            if (layout.SmartGrouping)
+            {
+                if (layout.PreviewPending && known.Count == 0) MonitorLayoutService.Reset(layout.Fences);
+                else foreach (var addedFence in layout.Fences.Where(f => !existingFences.Contains(f)))
+                    MonitorLayoutService.FindSpace(addedFence, layout.Fences);
+                if (Options.WorkspaceMode == WorkspaceMode.ClassicFences && !existingFences.SetEquals(layout.Fences))
+                {
+                    EnsureClassicFenceWindows();
+                    if (overlayShown) ShowActiveModeOverlay();
+                }
+            }
             LayoutMigrationService.SeedInitialStageContent(layout, active.Keys.ToHashSet());
             LeftRailService.Normalize(layout, active.Keys.ToHashSet());
 
@@ -309,7 +327,7 @@ public partial class App : Application, IDesktopOverlaySurface
         catch (Exception ex)
         {
             StartupLog(ex.ToString());
-            if (running) tray?.Notify("桌面扫描失败：" + ex.Message);
+            if (running) tray?.Notify(I18n.F("err.scan_failed", ex.Message));
             return false;
         }
     }
@@ -359,8 +377,8 @@ public partial class App : Application, IDesktopOverlaySurface
             if (!restoredCleanly)
             {
                 var choice = MessageBox.Show(
-                    "原生桌面图标暂未完成恢复。\n\n选择「取消」将保留当前替代桌面继续运行；\n选择「确定」将强制退出并交由独立看门狗在后台持续恢复原生桌面。",
-                    "DeskLattice",
+                    I18n.T("dialog.exit_restore_pending"),
+                    I18n.T("app.title"),
                     MessageBoxButton.OKCancel,
                     MessageBoxImage.Warning,
                     MessageBoxResult.Cancel);
@@ -398,7 +416,56 @@ public partial class App : Application, IDesktopOverlaySurface
         if (Environment.TickCount64 - lastLayerWarning < 60000) return;
         lastLayerWarning = Environment.TickCount64;
         StartupLog("Desktop layer adjustment delayed. Will retry on the next shell event.");
-        tray?.Notify("桌面层级暂时无法调整，可从托盘刷新显示。");
+        tray?.Notify(I18n.T("err.layer_delayed"));
+    }
+
+    internal void SetUiLanguage(string? code)
+    {
+        string? normalized = I18n.NormalizeExactCode(code);
+        Options.UiLanguage = normalized;
+        I18n.SetLanguage(normalized);
+        ApplyLanguageLive();
+        QueueSave();
+    }
+
+    internal void ApplyLanguageLive()
+    {
+        if (!running) return;
+        spotlight?.Close();
+        inbox?.Close();
+        audit?.Close();
+        profiles?.Close();
+        foreach (var w in windows) w.RenderItems(Images);
+        if (Options.WorkspaceMode == WorkspaceMode.ThreeColumnStage)
+        {
+            LayoutAndRenderStage(rerenderContent: true);
+            centerWindow?.ApplyLanguage();
+            rightWindow?.ApplyLanguage();
+            railWindow?.ApplyLanguage();
+        }
+        tray?.RebuildForLanguage();
+    }
+
+    internal void OpenTranslationSettings()
+    {
+        var dlg = new TranslationConfigWindow();
+        if (dlg.ShowDialog() == true && dlg.Changed)
+            rightWindow?.ReloadTranslationConfig(retrigger: dlg.ActivatedNow);
+    }
+
+    internal void OpenLyricsSourcesSettings()
+    {
+        var dlg = new LyricsManagerWindow(media?.Current ?? MediaSnapshot.Empty, "");
+        if (dlg.ShowDialog() == true && (dlg.SettingsChanged || dlg.SelectedManualMatch is not null))
+            rightWindow?.ReloadTranslationConfig(retrigger: true);
+    }
+
+    internal void OpenTranslationCacheSettings()
+    {
+        var dlg = new TranslationCacheWindow();
+        dlg.ShowDialog();
+        if (dlg.Changed)
+            rightWindow?.ReloadTranslationConfig(retrigger: true);
     }
 
     private long lastLayerWarning = -60000;
@@ -425,6 +492,8 @@ public partial class App : Application, IDesktopOverlaySurface
     internal void TogglePositionLock()
     {
         layout.Stage.LockPositions = !layout.Stage.LockPositions;
+        profiles?.Reload();
+        tray?.Refresh();
         QueueSave();
     }
 
@@ -439,10 +508,32 @@ public partial class App : Application, IDesktopOverlaySurface
         QueueSave();
     }
 
+    internal bool Sidebar => layout.Stage.Sidebar == true;
+    internal CenterStageWindow TileFactory => centerWindow!;
+    private void SwapStage(bool sidebar)
+    {
+        layoutUndoStack.Clear();
+        var s = layout.Stage;
+        (s.CenterPosition, s.OtherClock) = (s.OtherClock, s.CenterPosition);
+        (s.RightPosition, s.OtherPanel) = (s.OtherPanel, s.RightPosition);
+        s.Sidebar = sidebar;
+    }
+
+    internal void SelectStage(bool sidebar)
+    {
+        if (Sidebar != sidebar) SwapStage(sidebar);
+        Options.WorkspaceMode = WorkspaceMode.ThreeColumnStage;
+        profiles?.Reload();
+        if (overlayShown) ShowActiveModeOverlay();
+        tray?.Refresh();
+        QueueSave();
+    }
+
     internal void SetWorkspaceMode(WorkspaceMode mode)
     {
         if (Options.WorkspaceMode == mode) return;
         Options.WorkspaceMode = mode;
+        profiles?.Reload();
         if (overlayShown) ShowActiveModeOverlay();
         tray?.Refresh();
         QueueSave();
@@ -514,6 +605,7 @@ public partial class App : Application, IDesktopOverlaySurface
                 ShowDateRow: showDateRow,
                 ShowMediaPlayer: layout.Stage.ShowMediaPlayer));
 
+        if (Sidebar) return RightStageWindow.SidebarLayout(preliminary);
         double desiredBodyH = expandedIdx is not null && rightWindow is not null
             ? rightWindow.EstimateExpandedBodyHeight(layout.Stage.ExpandedCategoryId, preliminary.Right.Bounds.Width)
             : 0;
@@ -561,7 +653,8 @@ public partial class App : Application, IDesktopOverlaySurface
                 if (w.IsVisible) w.Hide();
 
             LayoutAndRenderStage(rerenderContent: true);
-            if (railWindow is not null && !railWindow.IsClosed)
+            if (Sidebar && railWindow?.IsVisible == true) railWindow.Hide();
+            if (!Sidebar && railWindow is not null && !railWindow.IsClosed)
             {
                 if (!railWindow.IsVisible) railWindow.Show();
                 if (lastStagePlan is not null) railWindow.Place(lastStagePlan.Left);
@@ -651,7 +744,11 @@ public partial class App : Application, IDesktopOverlaySurface
 
     internal void ApplyProfile(string profileId)
     {
+        var before = (layout.Stage.CenterPosition, layout.Stage.RightPosition);
         if (!ProfileService.Apply(layout, profileId)) return;
+        RefreshWallpaperTheme(forceRequerySource: false);
+        if (before != (layout.Stage.CenterPosition, layout.Stage.RightPosition))
+            PushLayoutUndoSnapshot(before.CenterPosition, before.RightPosition);
         foreach (var w in windows) { w.Place(); w.ApplySettings(); }
         if (overlayShown) ShowActiveModeOverlay();
         else Apply();
@@ -678,7 +775,7 @@ public partial class App : Application, IDesktopOverlaySurface
     {
         saveTimer.Stop();
         try { LayoutStore.Save(layout); }
-        catch (Exception e) { tray?.Notify("布局保存失败：" + e.Message); }
+        catch (Exception e) { tray?.Notify(I18n.F("err.save_failed", e.Message)); }
     }
 
     // --- IDesktopOverlaySurface implementation ---

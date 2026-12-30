@@ -602,8 +602,7 @@ internal static class M32Checks
         foreach (var fav in live.Take(m.FavColumns * m.FavVisibleRows))
         {
             bool isSuite = fav.Bundle?.Mode == "suite";
-            bool isPaired = fav.Bundle?.Mode == "paired";
-            var visual = new Grid { Width = Math.Max(m.FavIconSize + 12, tileW - 10), Height = m.FavIconSize + 6 };
+            var visual = new Grid { Width = Math.Max(m.FavIconSize, tileW - 8), Height = m.FavIconSize + 6 };
             if (isSuite)
             {
                 var tasks = fav.LiveMemberIds.Select(id => itemIcons.TryGetValue(id, out var t) ? t : null);
@@ -613,37 +612,8 @@ internal static class M32Checks
             }
             else
             {
-                itemIcons.TryGetValue(fav.PrimaryItemId, out var primaryIcon);
-                var icon = TileVisuals.CreateAsyncIcon(primaryIcon, m.FavIconSize);
-                icon.HorizontalAlignment = HorizontalAlignment.Center;
-                visual.Children.Add(icon);
-
-                if (isPaired && fav.Bundle is not null)
-                {
-                    var companions = fav.Bundle.CompanionItemIds.Where(itemIcons.ContainsKey).Take(2).ToList();
-                    if (companions.Count > 0)
-                    {
-                        var miniRow = new StackPanel { Orientation = Orientation.Horizontal };
-                        foreach (var cid in companions)
-                        {
-                            var mini = TileVisuals.CreateAsyncIcon(itemIcons[cid], 18);
-                            mini.Margin = new Thickness(1, 0, 1, 0);
-                            miniRow.Children.Add(mini);
-                        }
-                        visual.Children.Add(new Border
-                        {
-                            Child = miniRow,
-                            Background = TileVisuals.CompanionPillBg,
-                            BorderBrush = TileVisuals.CardBorderBrush,
-                            BorderThickness = new Thickness(1),
-                            CornerRadius = new CornerRadius(6),
-                            Padding = new Thickness(2.5, 1.5, 2.5, 1.5),
-                            HorizontalAlignment = HorizontalAlignment.Right,
-                            VerticalAlignment = VerticalAlignment.Bottom,
-                            Margin = new Thickness(0, 0, 2, 0)
-                        });
-                    }
-                }
+                visual.Children.Add(TileVisuals.FavoriteIcons(fav, m.FavIconSize, visual.Width, itemIcons,
+                    id => doc.Items[id].DisplayName, _ => { }));
             }
 
             var st = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };

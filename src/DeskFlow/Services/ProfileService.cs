@@ -2,8 +2,31 @@ namespace DeskFlow.Services;
 
 internal static class ProfileService
 {
+    internal static string FreeLayoutName => I18n.T("layout.free");
     internal const string BuiltInGalleryId = "__builtin_gallery__";
     internal const string BuiltInRibbonId = "__builtin_ribbon__";
+
+    internal static bool? Scope(LayoutDocument doc) =>
+        doc.Settings.WorkspaceMode == WorkspaceMode.ClassicFences ? null : doc.Stage.Sidebar == true;
+
+    internal static string LayoutName(LayoutDocument doc) => Scope(doc) switch
+    {
+        true => I18n.T("layout.sidebar"), false => I18n.T("layout.columns"), null => FreeLayoutName
+    };
+
+    internal static IEnumerable<LayoutProfile> Visible(LayoutDocument doc) =>
+        doc.Profiles.Where(p => p.Sidebar == Scope(doc));
+
+    private static void CapturePositions(LayoutDocument doc, LayoutProfile profile)
+    {
+        profile.Sidebar = Scope(doc);
+        if (profile.Sidebar is null) profile.Fences = SnapshotFences(doc.Fences);
+        else
+        {
+            profile.CenterPosition = doc.Stage.CenterPosition;
+            profile.RightPosition = doc.Stage.RightPosition;
+        }
+    }
 
     internal static LayoutProfile CaptureCurrent(LayoutDocument doc, string name)
     {
@@ -17,9 +40,9 @@ internal static class ProfileService
             TintStrength = doc.Settings.TintStrength,
             BorderStrength = doc.Settings.BorderStrength,
             CustomGlassHex = doc.Settings.CustomGlassHex,
-            CustomAccentHex = doc.Settings.CustomAccentHex,
-            Fences = SnapshotFences(doc.Fences)
+            CustomAccentHex = doc.Settings.CustomAccentHex
         };
+        CapturePositions(doc, profile);
         doc.Profiles.Add(profile);
         doc.ActiveProfileId = profile.Id;
         return profile;
@@ -27,7 +50,7 @@ internal static class ProfileService
 
     internal static bool Overwrite(LayoutDocument doc, string profileId)
     {
-        var profile = doc.Profiles.Find(p => p.Id == profileId);
+        var profile = Visible(doc).FirstOrDefault(p => p.Id == profileId);
         if (profile is null) return false;
         profile.UpdatedAtUtc = DateTime.UtcNow;
         profile.BoxOpacity = doc.Settings.BoxOpacity;
@@ -37,14 +60,14 @@ internal static class ProfileService
         profile.BorderStrength = doc.Settings.BorderStrength;
         profile.CustomGlassHex = doc.Settings.CustomGlassHex;
         profile.CustomAccentHex = doc.Settings.CustomAccentHex;
-        profile.Fences = SnapshotFences(doc.Fences);
+        CapturePositions(doc, profile);
         doc.ActiveProfileId = profile.Id;
         return true;
     }
 
     internal static bool Rename(LayoutDocument doc, string profileId, string newName)
     {
-        var profile = doc.Profiles.Find(p => p.Id == profileId);
+        var profile = Visible(doc).FirstOrDefault(p => p.Id == profileId);
         if (profile is null || string.IsNullOrWhiteSpace(newName)) return false;
         profile.Name = newName.Trim();
         profile.UpdatedAtUtc = DateTime.UtcNow;
@@ -53,7 +76,7 @@ internal static class ProfileService
 
     internal static bool Delete(LayoutDocument doc, string profileId)
     {
-        int removed = doc.Profiles.RemoveAll(p => p.Id == profileId);
+        int removed = doc.Profiles.RemoveAll(p => p.Sidebar == Scope(doc) && p.Id == profileId);
         if (removed == 0) return false;
         if (doc.ActiveProfileId == profileId) doc.ActiveProfileId = null;
         return true;
@@ -61,6 +84,7 @@ internal static class ProfileService
 
     internal static bool Apply(LayoutDocument doc, string profileId)
     {
+        if (Scope(doc) != null && (doc.Stage.LockPositions || profileId is BuiltInGalleryId or BuiltInRibbonId)) return false;
         if (profileId == BuiltInGalleryId)
         {
             MonitorLayoutService.Reset(doc.Fences);
@@ -74,7 +98,7 @@ internal static class ProfileService
             return true;
         }
 
-        var profile = doc.Profiles.Find(p => p.Id == profileId);
+        var profile = Visible(doc).FirstOrDefault(p => p.Id == profileId);
         if (profile is null) return false;
 
         doc.Settings.BoxOpacity = Math.Clamp(profile.BoxOpacity, 0, .65);
@@ -84,6 +108,14 @@ internal static class ProfileService
         if (profile.BorderStrength is { } border) doc.Settings.BorderStrength = Math.Clamp(border, 0, 1.0);
         if (profile.CustomGlassHex is not null) doc.Settings.CustomGlassHex = profile.CustomGlassHex;
         if (profile.CustomAccentHex is not null) doc.Settings.CustomAccentHex = profile.CustomAccentHex;
+
+        if (profile.Sidebar is not null)
+        {
+            doc.Stage.CenterPosition = profile.CenterPosition;
+            doc.Stage.RightPosition = profile.RightPosition;
+            doc.ActiveProfileId = profile.Id;
+            return true;
+        }
 
         var byId = profile.Fences.Where(s => !string.IsNullOrEmpty(s.Id)).GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First());
         var byTitle = profile.Fences.Where(s => !string.IsNullOrEmpty(s.Title)).GroupBy(s => s.Title).ToDictionary(g => g.Key, g => g.First());

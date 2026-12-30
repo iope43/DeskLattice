@@ -120,8 +120,28 @@ internal static class DesktopScanner
             if (kind is "lnk" or "url") resolvedCount++;
         }
 
+        string target = kind == "exe" ? path : link.Target;
+        string product = "";
+        if (kind is "exe" or "lnk" && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            Path.IsPathFullyQualified(target) && char.IsAsciiLetter(target[0]))
+        {
+            try
+            {
+                if (cachedByPath != null && cachedByPath.TryGetValue(path, out var oldItem) &&
+                    oldItem.LastWriteTicks == lastWriteTicks && oldItem.ProductInfo.Length > 0)
+                    product = oldItem.ProductInfo;
+                else if (new DriveInfo(target[..1]).DriveType == DriveType.Fixed &&
+                    (File.GetAttributes(target) & (FileAttributes.Offline | FileAttributes.ReparsePoint)) == 0)
+                {
+                    var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(target);
+                    product = $"{version.ProductName} {version.FileDescription} {version.CompanyName}";
+                }
+            }
+            catch (Exception) { /* Metadata is optional. */ }
+        }
         return new(new ItemRecord
         {
+            ProductInfo = product,
             FilePath = path, DisplayName = name, Kind = kind, Source = source, FileIdentity = identity,
             LastWriteTicks = lastWriteTicks,
             TargetPath = link.Target, Arguments = link.Arguments, WorkingDir = link.WorkingDir,

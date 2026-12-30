@@ -14,7 +14,7 @@ namespace DeskFlow.UI;
 ///   Gap:    20 DIP completely empty click-through void (P0-4!)
 ///   Bottom: CollapsibleCategoryPanel (2-col pills + downward-first full-width accordion drawers)
 /// </summary>
-internal sealed class RightStageWindow : Window
+internal sealed partial class RightStageWindow : Window
 {
     private readonly App app;
     private readonly Action onFallback;
@@ -84,6 +84,7 @@ internal sealed class RightStageWindow : Window
         Grid.SetRow(categories, 2);
         root.Children.Add(categories);
 
+        BuildSidebar();
         Content = root;
         currentMetrics = ResponsiveLayoutEngine.Compute(1707, 1019).Right;
 
@@ -101,10 +102,21 @@ internal sealed class RightStageWindow : Window
         };
     }
 
+    internal void ApplyLanguage()
+    {
+        mediaPlayer.ApplyLanguage();
+        ApplySidebarLanguage();
+        RenderCategories(currentMetrics, app.Images);
+    }
+
+    internal void ReloadTranslationConfig(bool retrigger = false) =>
+        mediaPlayer.ReloadTranslationConfig(retrigger);
+
     internal void ApplySettings(bool animate = false)
     {
         var s = app.Options;
-        mediaPlayer.ApplySettings(s.BoxOpacity, s.ShowBorders, animate);
+        if (app.Sidebar) PaintGlass();
+        mediaPlayer.ApplySettings(s.BoxOpacity, !app.Sidebar && s.ShowBorders, animate);
         categories.ApplySettings(s.BoxOpacity, s.ShowBorders);
         if (host is not null && appliedMode != s.HostMode)
         {
@@ -120,6 +132,7 @@ internal sealed class RightStageWindow : Window
         currentMetrics = metrics;
         Width = metrics.Bounds.Width;
         Height = metrics.Bounds.Height;
+        SetSidebar(metrics);
         bool showMedia = metrics.MediaLocalRect.Height > 1;
         mediaPlayer.Visibility = showMedia ? Visibility.Visible : Visibility.Collapsed;
         mediaPlayer.Height = showMedia ? metrics.MediaLocalRect.Height : 0;
@@ -148,6 +161,7 @@ internal sealed class RightStageWindow : Window
         mediaPlayer.Height = showMedia ? metrics.MediaLocalRect.Height : 0;
         gapRow.Height = new GridLength(metrics.MediaToCategoriesGap);
         categories.Render(app.Document, app.Active.Keys.ToHashSet(), itemIcons, metrics);
+        if (app.Sidebar) ReloadSidebar();
     }
 
     internal double EstimateExpandedBodyHeight(string? expandedId, double drawerWidth) =>

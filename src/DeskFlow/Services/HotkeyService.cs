@@ -10,7 +10,7 @@ internal sealed class HotkeyService : IDisposable
     [DllImport("user32")] private static extern bool UnregisterHotKey(nint hwnd, int id);
     private readonly HwndSource source = new(new HwndSourceParameters("DeskFlow.Keys") { ParentWindow = -3, Width = 0, Height = 0 });
     private int current;
-    internal string Failure { get; private set; } = "快捷键格式无效";
+    internal string Failure { get; private set; } = I18n.T("err.hotkey_invalid");
     internal string? Registered { get; private set; }
 
     internal HotkeyService(Action toggle)
@@ -39,9 +39,9 @@ internal sealed class HotkeyService : IDisposable
         {
             Failure = System.Runtime.InteropServices.Marshal.GetLastWin32Error() switch
             {
-                1409 => $"{chord} 已被占用",
-                5 => "系统拒绝注册全局快捷键",
-                var error => $"注册快捷键失败（{error}）"
+                1409 => I18n.F("err.hotkey_occupied", chord),
+                5 => I18n.T("err.hotkey_denied"),
+                var error => I18n.F("err.hotkey_code", error)
             };
             return false;
         }

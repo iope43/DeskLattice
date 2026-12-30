@@ -10,7 +10,7 @@ internal static class ProcessLauncher
     private static async Task Open(ItemRecord item, bool wait)
     {
         var path = item.FilePath;
-        if (!Path.IsPathFullyQualified(path)) throw new InvalidDataException("无效路径");
+        if (!Path.IsPathFullyQualified(path)) throw new InvalidDataException(Services.I18n.T("err.invalid_path"));
         var info = new ExecuteInfo
         {
             Size = Marshal.SizeOf<ExecuteInfo>(),
@@ -22,11 +22,11 @@ internal static class ProcessLauncher
         };
         if (!ShellExecuteExW(ref info)) throw new Win32Exception(Marshal.GetLastWin32Error());
         if (!wait) return;
-        if (info.Process == 0) throw new InvalidOperationException("启动器未返回可等待的进程，已停止联动。");
+        if (info.Process == 0) throw new InvalidOperationException(Services.I18n.T("err.no_waitable_process"));
         using var handle = new Microsoft.Win32.SafeHandles.SafeProcessHandle(info.Process, true);
         using var process = System.Diagnostics.Process.GetProcessById((int)GetProcessId(handle));
         if (!await Task.Run(() => process.WaitForInputIdle(30000)))
-            throw new TimeoutException("等待窗口就绪超时，已停止联动。");
+            throw new TimeoutException(Services.I18n.T("err.wait_idle_timeout"));
     }
 
     [DllImport("kernel32")]
@@ -54,15 +54,15 @@ internal static class ProcessLauncher
             try
             {
                 if (!layout.Items.TryGetValue(step.ItemId, out var item))
-                    throw new FileNotFoundException("未找到启动项");
+                    throw new FileNotFoundException(Services.I18n.T("err.launch_item_missing"));
                 name = item.DisplayName;
                 if (step.DelayMs > 0) await Task.Delay(step.DelayMs);
-                if (step.Wait == "confirm" && MessageBox.Show($"继续启动 {name}？", "联动启动", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+                if (step.Wait == "confirm" && MessageBox.Show(Services.I18n.F("dialog.confirm_chain_step", name), Services.I18n.T("stage.pair_launch"), MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
                 await Open(item, step.Wait == "idle");
             }
             catch (Exception e)
             {
-                MessageBox.Show($"{name} 启动失败\n{e.Message}", "DeskLattice", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(Services.I18n.F("dialog.launch_failed", name, e.Message), Services.I18n.T("app.title"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
         }

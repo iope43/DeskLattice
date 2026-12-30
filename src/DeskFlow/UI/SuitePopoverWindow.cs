@@ -7,7 +7,7 @@ namespace DeskFlow.UI;
 
 internal sealed class SuitePopoverWindow : Flyout
 {
-    internal SuitePopoverWindow(App app, BundleRecord bundle, Point point) : base(358, bundle.Title ?? "套件", true)
+    internal SuitePopoverWindow(App app, BundleRecord bundle, Point point) : base(358, bundle.Title ?? I18n.T("stage.suite_default"), true)
     {
         Heading(Title);
         var tiles = new WrapPanel();

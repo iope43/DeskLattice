@@ -64,6 +64,12 @@ internal sealed class ShortcutRailWindow : Window
         };
     }
 
+    internal void ApplyLanguage()
+    {
+        if (app.Active.Count > 0 || app.Document.Stage.LeftRailSlots.Count > 0)
+            Render(currentMetrics, app.Images, app.SystemIcons);
+    }
+
     internal void ApplyPalette()
     {
         if (app.Active.Count > 0 || app.Document.Stage.LeftRailSlots.Count > 0)
@@ -178,8 +184,8 @@ internal sealed class ShortcutRailWindow : Window
         if (isSystem)
         {
             if (!SystemItems.TryGet(slot.TargetId, out var spec)) return null;
-            label = spec.DisplayName;
-            tooltip = spec.DisplayName;
+            label = spec.LocalizedName;
+            tooltip = spec.LocalizedName;
             systemIcons.TryGetValue(spec.Id, out iconTask);
         }
         else
@@ -288,7 +294,7 @@ internal sealed class ShortcutRailWindow : Window
     private ContextMenu BuildSlotMenu(RailSlotRef slot, int slotIndex, bool isSystem)
     {
         var menu = new ContextMenu();
-        var open = new MenuItem { Header = "打开" };
+        var open = new MenuItem { Header = I18n.T("app.open") };
         open.Click += (_, _) =>
         {
             if (isSystem && SystemItems.TryGet(slot.TargetId, out var spec)) app.LaunchSystem(spec);
@@ -296,40 +302,40 @@ internal sealed class ShortcutRailWindow : Window
         };
         menu.Items.Add(open);
 
-        if (!isSystem && !FavoritesService.Contains(app.Document, "item", slot.TargetId))
+        if (!isSystem && !FavoritesService.Represents(app.Document, "item", slot.TargetId))
         {
-            var addFav = new MenuItem { Header = "添加到「常用」" };
+            var addFav = new MenuItem { Header = I18n.T("menu.add_to_favorites") };
             addFav.Click += (_, _) => app.AddFavorite("item", slot.TargetId);
             menu.Items.Add(addFav);
         }
 
         menu.Items.Add(new Separator());
 
-        var replace = new MenuItem { Header = "更换此位置图标…" };
+        var replace = new MenuItem { Header = I18n.T("menu.replace_slot") };
         replace.Click += (_, _) => app.ReplaceRailSlotInteractive(slotIndex);
         menu.Items.Add(replace);
 
-        var addSys = new MenuItem { Header = "添加系统图标" };
+        var addSys = new MenuItem { Header = I18n.T("menu.add_system_icon") };
         foreach (var spec in SystemItems.All)
         {
             var s = spec;
-            var item = new MenuItem { Header = s.DisplayName };
+            var item = new MenuItem { Header = s.LocalizedName };
             item.Click += (_, _) => app.AddSystemIconToRail(s.Id);
             addSys.Items.Add(item);
         }
         menu.Items.Add(addSys);
 
-        var remove = new MenuItem { Header = "移除此项（自动补齐）" };
+        var remove = new MenuItem { Header = I18n.T("menu.remove_slot_backfill") };
         remove.Click += (_, _) => app.RemoveRailSlot(slotIndex);
         menu.Items.Add(remove);
 
         menu.Items.Add(new Separator());
 
-        var manage = new MenuItem { Header = "管理左侧 30 个图标…" };
+        var manage = new MenuItem { Header = I18n.T("tray.manage_left_rail") };
         manage.Click += (_, _) => app.ManageLeftRailInteractive();
         menu.Items.Add(manage);
 
-        var settings = new MenuItem { Header = "设置…" };
+        var settings = new MenuItem { Header = I18n.T("tray.settings") };
         settings.Click += (_, _) => app.OpenSettings();
         menu.Items.Add(settings);
 

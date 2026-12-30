@@ -69,6 +69,7 @@ internal sealed class CenterStageWindow : Window
         root.RowDefinitions.Add(favRow);
 
         clockWeather = new ClockWeatherWidget();
+        app.EnableStageDrag(clockWeather.ClockGrip, this, false);
         clockWeather.PickCityRequested += () => app.OpenWeatherCityPicker();
         clockWeather.RefreshRequested += () => _ = app.RefreshWeatherNowAsync();
         clockWeather.AutoLocateToggled += enabled => app.SetWeatherAutoLocate(enabled);
@@ -82,8 +83,8 @@ internal sealed class CenterStageWindow : Window
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(actions, Dock.Right);
 
-        favAddBtn = CreateHeaderIconButton("\uE710", "添加常用应用", () => app.ManageFavoritesInteractive());
-        favMoreBtn = CreateHeaderIconButton("\uE712", "更多操作", null);
+        favAddBtn = CreateHeaderIconButton("\uE710", I18n.T("stage.add_favorite"), () => app.ManageFavoritesInteractive());
+        favMoreBtn = CreateHeaderIconButton("\uE712", I18n.T("stage.more_actions"), null);
         favMoreBtn.Click += (_, _) =>
         {
             favMoreBtn.ContextMenu = BuildCardMenu();
@@ -96,7 +97,7 @@ internal sealed class CenterStageWindow : Window
 
         favTitleText = new TextBlock
         {
-            Text = "常用",
+            Text = I18n.T("stage.favorites"),
             FontFamily = TileVisuals.StageTextFont,
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
@@ -173,6 +174,15 @@ internal sealed class CenterStageWindow : Window
         };
     }
 
+    internal void ApplyLanguage()
+    {
+        favTitleText.Text = I18n.T("stage.favorites");
+        favAddBtn.ToolTip = I18n.T("stage.add_favorite");
+        favMoreBtn.ToolTip = I18n.T("stage.more_actions");
+        clockWeather.ApplyLanguage();
+        RenderFavorites(currentMetrics, app.Images);
+    }
+
     internal void ApplySettings(bool animate = false)
     {
         var s = app.Options;
@@ -217,6 +227,11 @@ internal sealed class CenterStageWindow : Window
         currentMetrics = metrics;
         Width = metrics.Bounds.Width;
         Height = metrics.Bounds.Height;
+        favCard.Visibility = app.Sidebar ? Visibility.Collapsed : Visibility.Visible;
+        clockWeather.ClockGrip.IsHitTestVisible = app.Sidebar;
+        clockWeather.HorizontalAlignment = app.Sidebar ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        foreach (FrameworkElement part in clockWeather.Children)
+            part.HorizontalAlignment = clockWeather.HorizontalAlignment;
         clockWeather.ApplyMetrics(metrics);
         gapRow.Height = new GridLength(metrics.WeatherFavoritesGap);
         if (hwnd != 0)
@@ -229,7 +244,7 @@ internal sealed class CenterStageWindow : Window
         clockWeather.ApplyDisplayPreferences(cfg.ShowCityName, cfg.ShowDate, cfg.ShowWeekday);
         string fallbackCity = !string.IsNullOrWhiteSpace(cfg.CityName)
             ? cfg.CityName
-            : (cfg.AutoLocate ? (cfg.LastAutoCityName ?? "") : "");
+            : (cfg.AutoLocate && cfg.WindowsLocation ? (cfg.LastAutoCityName ?? "") : "");
         var effectiveState = state ?? app.Weather?.CurrentState
             ?? (snapshot is not null ? WeatherStateKind.Ready : WeatherStateKind.Unconfigured);
         clockWeather.RenderWeather(
@@ -249,6 +264,7 @@ internal sealed class CenterStageWindow : Window
         gapRow.Height = new GridLength(metrics.WeatherFavoritesGap);
 
         favPanel.Children.Clear();
+        if (app.Sidebar) return;
         var live = FavoritesService.ResolveLive(app.Document, app.Active.Keys.ToHashSet());
         favScroll.VerticalScrollBarVisibility =
             live.Count > metrics.FavColumns * metrics.FavVisibleRows || metrics.FavoritesNeedScroll
@@ -260,7 +276,7 @@ internal sealed class CenterStageWindow : Window
             favPanel.Width = double.NaN;
             var emptyBtn = new Button
             {
-                Content = "+ 添加常用应用",
+                Content = I18n.T("stage.add_favorite_btn"),
                 Style = (Style)Application.Current.FindResource("SoftButton"),
                 Foreground = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)),
                 Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
@@ -291,22 +307,22 @@ internal sealed class CenterStageWindow : Window
         }
     }
 
-    private Border CreateFavoriteTile(
+    internal Border CreateFavoriteTile(
         ResolvedFavorite entry,
         double tileW,
         double tileH,
         double iconSize,
-        IReadOnlyDictionary<string, Task<BitmapSource?>> itemIcons)
+        IReadOnlyDictionary<string, Task<BitmapSource?>> itemIcons, bool favorite = true)
     {
         bool isSuite = entry.Bundle?.Mode == "suite";
-        bool isPaired = entry.Bundle?.Mode == "paired";
+        bool isPaired = entry.Bundle?.Mode == "paired" && entry.Bundle.PrimaryItemId == entry.PrimaryItemId;
         var companions = isPaired && entry.Bundle is not null
-            ? entry.Bundle.CompanionItemIds.Where(itemIcons.ContainsKey).ToList()
+            ? LayoutEditor.OrderedTools(entry.Bundle).Where(entry.LiveMemberIds.Contains).ToList()
             : [];
 
         var visualBox = new Grid
         {
-            Width = Math.Max(iconSize + 12, tileW - 10),
+            Width = Math.Max(iconSize, tileW - 8),
             Height = iconSize + 6,
             HorizontalAlignment = HorizontalAlignment.Center
         };
@@ -323,56 +339,9 @@ internal sealed class CenterStageWindow : Window
         }
         else
         {
-            itemIcons.TryGetValue(entry.PrimaryItemId, out var primaryIcon);
-            var icon = TileVisuals.CreateAsyncIcon(primaryIcon, iconSize);
-            icon.HorizontalAlignment = HorizontalAlignment.Center;
-            icon.VerticalAlignment = VerticalAlignment.Center;
-            visualBox.Children.Add(icon);
-
-            // Compact micro-companion pill overlay for paired games (18 DIP, independent tooltip & direct launch)
-            if (isPaired && companions.Count > 0)
-            {
-                var miniRow = new StackPanel { Orientation = Orientation.Horizontal };
-                foreach (var cid in companions.Take(2))
-                {
-                    var capturedCid = cid;
-                    itemIcons.TryGetValue(capturedCid, out var cTask);
-                    string cName = app.Document.Items.TryGetValue(capturedCid, out var ci) ? ci.DisplayName : capturedCid;
-                    var mini = TileVisuals.CreateAsyncIcon(cTask, 18);
-                    var miniBtn = new Border
-                    {
-                        Child = mini,
-                        Padding = new Thickness(1),
-                        Margin = new Thickness(0.5, 0, 0.5, 0),
-                        CornerRadius = new CornerRadius(4),
-                        Background = Brushes.Transparent,
-                        ToolTip = cName,
-                        Cursor = Cursors.Hand
-                    };
-                    miniBtn.MouseEnter += (_, _) => miniBtn.Background = TileVisuals.TileHoverBg;
-                    miniBtn.MouseLeave += (_, _) => miniBtn.Background = Brushes.Transparent;
-                    miniBtn.MouseLeftButtonDown += (_, e) =>
-                    {
-                        e.Handled = true;
-                        dragSourceKey = null;
-                        if (e.ClickCount == 2) app.Launch(capturedCid);
-                    };
-                    miniRow.Children.Add(miniBtn);
-                }
-                var badge = new Border
-                {
-                    Child = miniRow,
-                    Background = TileVisuals.CompanionPillBg,
-                    BorderBrush = TileVisuals.CardBorderBrush,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(2, 1.5, 2, 1.5),
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                    Margin = new Thickness(0, 0, 1, 0)
-                };
-                visualBox.Children.Add(badge);
-            }
+            visualBox.Children.Add(TileVisuals.FavoriteIcons(entry, iconSize, visualBox.Width, itemIcons,
+                id => app.Document.Items.TryGetValue(id, out var item) ? item.DisplayName : id,
+                id => { dragSourceKey = null; app.Launch(id); }));
         }
 
         // Hover ⚡ launch chain button for paired games
@@ -389,16 +358,15 @@ internal sealed class CenterStageWindow : Window
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 },
-                Width = 22,
-                Height = 22,
-                CornerRadius = new CornerRadius(11),
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(9),
                 Background = TileVisuals.LightningBg,
                 BorderBrush = TileVisuals.CardBorderBrush,
                 BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 0, 1, 0),
-                ToolTip = "联动启动",
+                ToolTip = I18n.T("stage.pair_launch"),
                 Visibility = Visibility.Hidden,
                 Cursor = Cursors.Hand
             };
@@ -408,7 +376,6 @@ internal sealed class CenterStageWindow : Window
                 dragSourceKey = null;
                 app.Launch(entry.PrimaryItemId, chain: true);
             };
-            visualBox.Children.Add(lightning);
         }
 
         var stack = new StackPanel
@@ -420,7 +387,14 @@ internal sealed class CenterStageWindow : Window
 
         var label = TileVisuals.CreateIconLabel(entry.DisplayName, 11.5, tileW - 8, maxLines: tileH >= iconSize + 40 ? 2 : 1, forCard: true);
         label.Margin = new Thickness(0, 4, 0, 0);
-        stack.Children.Add(label);
+        if (app.Sidebar) label.Foreground = Brushes.White;
+        var caption = new Grid { Width = tileW - 4 };
+        caption.Children.Add(label);
+        if (lightning is not null)
+        {
+            caption.Children.Add(lightning);
+        }
+        stack.Children.Add(caption);
 
         string tooltip = entry.DisplayName;
         if (app.Document.Items.TryGetValue(entry.PrimaryItemId, out var primaryRec))
@@ -428,11 +402,11 @@ internal sealed class CenterStageWindow : Window
         if (isPaired && companions.Count > 0)
         {
             var names = companions.Where(app.Document.Items.ContainsKey).Select(id => app.Document.Items[id].DisplayName);
-            tooltip += "\n配套：" + string.Join(" / ", names);
+            tooltip += "\n" + I18n.F("stage.companions_prefix", string.Join(" / ", names));
         }
         else if (isSuite)
         {
-            tooltip = $"{entry.DisplayName}（{entry.LiveMemberIds.Count} 项）";
+            tooltip = I18n.F("stage.suite_count", entry.DisplayName, entry.LiveMemberIds.Count);
         }
 
         var tile = new Border
@@ -449,15 +423,26 @@ internal sealed class CenterStageWindow : Window
 
         if (lightning is not null)
         {
-            tile.MouseEnter += (_, _) => lightning.Visibility = Visibility.Visible;
-            tile.MouseLeave += (_, _) => lightning.Visibility = Visibility.Hidden;
+            tile.MouseEnter += (_, _) =>
+            {
+                caption.Height = caption.ActualHeight;
+                if (label.DesiredSize.Width > caption.Width - 40)
+                    label.Margin = new Thickness(0, 4, 20, 0);
+                lightning.Visibility = Visibility.Visible;
+            };
+            tile.MouseLeave += (_, _) =>
+            {
+                label.Margin = new Thickness(0, 4, 0, 0);
+                caption.Height = double.NaN;
+                lightning.Visibility = Visibility.Hidden;
+            };
         }
 
         tile.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
-            dragOrigin = e.GetPosition(this);
-            dragSourceKey = entry.Key;
+            dragOrigin = e.GetPosition(tile);
+            dragSourceKey = favorite ? entry.Key : null;
             if (!isSuite && e.ClickCount == 2)
             {
                 dragSourceKey = null;
@@ -469,7 +454,7 @@ internal sealed class CenterStageWindow : Window
         {
             bool wasArmed = dragSourceKey == entry.Key;
             dragSourceKey = null;
-            if (isSuite && wasArmed && entry.Bundle is not null)
+            if (isSuite && (wasArmed || !favorite) && entry.Bundle is not null && !e.Handled)
             {
                 e.Handled = true;
                 new SuitePopoverWindow(app, entry.Bundle,
@@ -480,7 +465,7 @@ internal sealed class CenterStageWindow : Window
         tile.MouseMove += (_, e) =>
         {
             if (e.LeftButton != MouseButtonState.Pressed || dragSourceKey != entry.Key) return;
-            var pos = e.GetPosition(this);
+            var pos = e.GetPosition(tile);
             if ((pos - dragOrigin).Length < 7) return;
             dragSourceKey = null;
             var data = new DataObject();
@@ -517,7 +502,8 @@ internal sealed class CenterStageWindow : Window
             }
         };
 
-        tile.ContextMenu = BuildTileMenu(entry, tile);
+        if (favorite) tile.ContextMenu = BuildTileMenu(entry, tile);
+        else tile.AllowDrop = false;
         return tile;
     }
 
@@ -549,34 +535,56 @@ internal sealed class CenterStageWindow : Window
         var menu = new ContextMenu();
         if (entry.Bundle?.Mode == "suite")
         {
-            var expand = new MenuItem { Header = "展开套件" };
+            var expand = new MenuItem { Header = I18n.T("menu.expand_suite") };
             expand.Click += (_, _) => new SuitePopoverWindow(app, entry.Bundle,
                 tile.PointToScreen(new Point(tile.ActualWidth / 2, tile.ActualHeight))).Show();
             menu.Items.Add(expand);
         }
         else
         {
-            var open = new MenuItem { Header = "打开" };
+            var open = new MenuItem { Header = I18n.T("app.open") };
             open.Click += (_, _) => app.Launch(entry.PrimaryItemId);
             menu.Items.Add(open);
 
-            if (entry.Bundle is { Mode: "paired", LaunchChain.Count: > 0 })
+            if (entry.Bundle is { Mode: "paired", LaunchChain.Count: > 0 } && entry.Bundle.PrimaryItemId == entry.PrimaryItemId)
             {
-                var chain = new MenuItem { Header = "⚡ 联动启动" };
+                var chain = new MenuItem { Header = I18n.T("stage.pair_launch_icon") };
                 chain.Click += (_, _) => app.Launch(entry.PrimaryItemId, chain: true);
                 menu.Items.Add(chain);
 
-                var editChain = new MenuItem { Header = "编辑联动启动…" };
+                var editChain = new MenuItem { Header = I18n.T("menu.edit_chain") };
                 editChain.Click += (_, _) =>
                 {
                     if (EditorDialog.Chain(app.Document, entry.Bundle)) app.RefreshItems();
                 };
                 menu.Items.Add(editChain);
             }
+            var game = app.Editor.Primary(entry.PrimaryItemId);
+            if (game is not null && (game.Mode == "paired" || app.Editor.Games?.OrderedBundleIds.Contains(game.Id) == true))
+            {
+                var add = new MenuItem { Header = I18n.T("menu.add_companion") };
+                add.Click += (_, _) => app.PickCompanions(game);
+                menu.Items.Add(add);
+                var removeTool = new MenuItem { Header = I18n.T("menu.detach_companion") };
+                foreach (var id in LayoutEditor.OrderedTools(game))
+                {
+                    if (!app.Document.Items.TryGetValue(id, out var item)) continue;
+                    var choice = new MenuItem { Header = item.DisplayName };
+                    choice.Click += (_, _) => app.Change(ed => ed.Detach(game, id));
+                    removeTool.Items.Add(choice);
+                }
+                if (removeTool.HasItems) menu.Items.Add(removeTool);
+            }
         }
 
         menu.Items.Add(new Separator());
-        var remove = new MenuItem { Header = "从「常用」移除" };
+        if (app.Document.RecommendFavorites && app.Document.SuggestedKeys.Contains(entry.Key))
+        {
+            var pin = new MenuItem { Header = I18n.T("menu.pin_here") };
+            pin.Click += (_,_) => app.Change(_ => app.Document.SuggestedKeys.Remove(entry.Key));
+            menu.Items.Add(pin);
+        }
+        var remove = new MenuItem { Header = I18n.T("menu.remove_from_favorites") };
         remove.Click += (_, _) => app.RemoveFavorite(entry.Ref.RefType, entry.Ref.RefId);
         menu.Items.Add(remove);
         return menu;
@@ -585,20 +593,16 @@ internal sealed class CenterStageWindow : Window
     private ContextMenu BuildCardMenu()
     {
         var menu = new ContextMenu();
-        var manage = new MenuItem { Header = "添加或管理「常用」…" };
+        var manage = new MenuItem { Header = I18n.T("tray.manage_favorites") };
         manage.Click += (_, _) => app.ManageFavoritesInteractive();
         menu.Items.Add(manage);
-
-        var city = new MenuItem { Header = "切换天气城市…" };
-        city.Click += (_, _) => app.OpenWeatherCityPicker();
-        menu.Items.Add(city);
 
         menu.Items.Add(new Separator());
 
         bool locked = app.Document.Stage.LockPositions;
         var resetCenter = new MenuItem
         {
-            Header = "重置中栏位置",
+            Header = I18n.T("menu.reset_center_pos"),
             IsEnabled = !locked && app.Document.Stage.CenterPosition is not null
         };
         resetCenter.Click += (_, _) => app.ResetCenterPosition();
@@ -606,14 +610,14 @@ internal sealed class CenterStageWindow : Window
 
         if (app.CanUndoLayout)
         {
-            var undo = new MenuItem { Header = "撤销上次位置调整", InputGestureText = "Ctrl+Z" };
+            var undo = new MenuItem { Header = I18n.T("media.undo_pos"), InputGestureText = "Ctrl+Z" };
             undo.Click += (_, _) => app.UndoLastLayoutOperation();
             menu.Items.Add(undo);
         }
 
         menu.Items.Add(new Separator());
 
-        var settings = new MenuItem { Header = "设置…" };
+        var settings = new MenuItem { Header = I18n.T("tray.settings") };
         settings.Click += (_, _) => app.OpenSettings();
         menu.Items.Add(settings);
         return menu;

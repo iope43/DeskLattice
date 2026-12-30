@@ -28,7 +28,7 @@ internal sealed class SpotlightWindow : Flyout
     private SearchIndex? index;
     private nint hwnd;
 
-    internal SpotlightWindow(App app) : base(588, "速启", true, new Thickness(0))
+    internal SpotlightWindow(App app) : base(588, I18n.T("spotlight.title"), true, new Thickness(0))
     {
         this.app = app;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -96,7 +96,7 @@ internal sealed class SpotlightWindow : Flyout
 
         // Left-aligned input with inline placeholder (no floating tooltip)
         var inputWrap = new Grid();
-        placeholder.Text = "搜索应用或拼音首字母…";
+        placeholder.Text = I18n.T("spotlight.placeholder");
         placeholder.FontSize = 15.5;
         placeholder.Foreground = Placeholder;
         placeholder.VerticalAlignment = VerticalAlignment.Center;
@@ -125,7 +125,7 @@ internal sealed class SpotlightWindow : Flyout
         var footer = new DockPanel { Margin = new(14, 7, 12, 8), Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
         footer.MouseLeftButtonDown += (_, e) => BeginDrag(e);
 
-        centerBtn = Button("居中", () =>
+        centerBtn = Button(I18n.T("spotlight.center"), () =>
         {
             app.ResetSpotlightPosition();
             PlaceAtSavedOrCenter();
@@ -139,13 +139,12 @@ internal sealed class SpotlightWindow : Flyout
         DockPanel.SetDock(centerBtn, Dock.Right);
         footer.Children.Add(centerBtn);
 
-        footerHint = Text("↵ 打开", 11.5, Muted);
+        footerHint = Text(I18n.T("spotlight.hint_open"), 11.5, Muted);
         footer.Children.Add(footerHint);
         Panel.Children.Add(footer);
 
-        // Context menu on header to reset position
         var headerMenu = new ContextMenu();
-        var centerMenu = new MenuItem { Header = "重置到屏幕居中" };
+        var centerMenu = new MenuItem { Header = I18n.T("spotlight.reset_center") };
         centerMenu.Click += (_, _) => { app.ResetSpotlightPosition(); PlaceAtSavedOrCenter(); UpdateCenterButton(); };
         headerMenu.Items.Add(centerMenu);
         gripBar.ContextMenu = headerMenu;
@@ -231,9 +230,9 @@ internal sealed class SpotlightWindow : Flyout
     private void UpdateFooterHint()
     {
         if (results.SelectedItem is ListBoxItem { Tag: string id } && app.Editor.Primary(id) is { Mode: "paired" })
-            footerHint.Text = "↵ 打开   ·   Ctrl+↵ 联动启动";
+            footerHint.Text = I18n.T("spotlight.hint_chain");
         else
-            footerHint.Text = "↵ 打开";
+            footerHint.Text = I18n.T("spotlight.hint_open");
     }
 
     private int revision;
@@ -279,13 +278,14 @@ internal sealed class SpotlightWindow : Flyout
         if (app.Editor.Primary(id) is { Mode: "paired" })
         {
             var chain = Button("⚡", () => Launch(id, true));
-            chain.ToolTip = "联动启动 · Ctrl+Enter";
+            chain.ToolTip = I18n.T("spotlight.chain_tip");
             chain.Padding = new(6, 2, 6, 2);
             chain.Margin = new(0, 0, 6, 0);
             chain.FontSize = 11.5;
             right.Children.Add(chain);
         }
-        var owner = app.FindOwnerFence(id)?.Title;
+        var ownerFence = app.FindOwnerFence(id);
+        var owner = ownerFence is not null ? I18n.CategoryTitle(ownerFence) : null;
         if (!string.IsNullOrEmpty(owner))
         {
             var tag = Text(owner, 12, Muted);
@@ -320,13 +320,13 @@ internal sealed class SpotlightWindow : Flyout
             var recent = app.Document.RecentItems.Where(app.Active.ContainsKey).Take(4).ToList();
             if (recent.Count > 0)
             {
-                results.Items.Add(SectionHeader("最近"));
+                results.Items.Add(SectionHeader(I18n.T("spotlight.recent")));
                 foreach (var id in recent) results.Items.Add(BuildRow(id));
                 results.Items.Add(DividerItem());
             }
             var recentSet = recent.ToHashSet();
             var rest = index.Find("").Where(id => app.Active.ContainsKey(id) && !recentSet.Contains(id)).ToList();
-            if (rest.Count > 0 && recent.Count > 0) results.Items.Add(SectionHeader("全部"));
+            if (rest.Count > 0 && recent.Count > 0) results.Items.Add(SectionHeader(I18n.T("spotlight.all")));
             foreach (var id in rest) results.Items.Add(BuildRow(id));
         }
         else
@@ -343,7 +343,7 @@ internal sealed class SpotlightWindow : Flyout
         }
         else
         {
-            results.Items.Add(new ListBoxItem { Content = Text("无匹配应用", 12.5, Muted), Margin = new(10, 12, 10, 12), IsEnabled = false });
+            results.Items.Add(new ListBoxItem { Content = Text(I18n.T("spotlight.no_match"), 12.5, Muted), Margin = new(10, 12, 10, 12), IsEnabled = false });
         }
         UpdateFooterHint();
     }

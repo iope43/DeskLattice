@@ -20,7 +20,13 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        I18n.Initialize("zh-CN");
         Headless = args is ["--ci"];
+        if (args is ["--p19"])
+        {
+            Preview19Checks.RunAll(Check);
+            return;
+        }
         if (args is ["--stage-ui"])
         {
             StageVisualChecks.Run(Check);
@@ -61,6 +67,7 @@ internal static class Program
         DesktopLayerChecks.Run(Check);
         if (args.Length == 1 && args[0] == "--desktop-layer") return;
         RunM1M2Checks();
+        CheckSmartDesktop();
         RunM31MigrationChecks();
         RunM31StartupChecks();
         RunM31WatchdogAndBaselineChecks();
@@ -73,7 +80,56 @@ internal static class Program
         M33Checks.RunAll(live: !noLiveMedia);
         M4Checks.RunAll(Check);
         M5Checks.RunAll(Check);
+        Preview19Checks.RunAll(Check);
         Console.WriteLine(noLiveMedia ? "CHECKS PASSED (live media excluded)" : "ALL CHECKS PASSED");
+    }
+
+    private static void CheckSmartDesktop()
+    {
+        var d=LayoutStore.LoadFrom(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"),"layout.json"),out _);
+        Check(d.PreviewPending && d.SmartGrouping && !d.Settings.HideNativeDesktopIcons,"fresh preview leaves native icons visible");
+        RuleEngine.EnsureFences(d);
+        ItemRecord Add(string title,string path="",string kind="lnk",string info="")
+        {
+            var i=new ItemRecord {DisplayName=title,TargetPath=path,Kind=kind,ProductInfo=info};
+            d.Items[i.Id]=i;
+            return i;
+        }
+        var cases=new[] {
+            (Add("工作区",@"C:\Apps\Code.exe"),"dev"),(Add("未知",@"C:\Apps\start.exe","lnk","Spotify AB"),"play"),
+            (Add("ChatGPT"),"ai"),(Add("Excel"),"office"),(Add("Blender"),"design"),(Add("微信"),"social"),
+            (Add("迅雷"),"download"),(Add("新应用"),"review"),(Add("Excel.pdf","","pdf"),"files"),
+            (Add("demo",@"C:\steamapps\common\Example\demo.exe"),"game"),(Add("QQ音乐"),"play") };
+        var game=Add("CS2"); var tool=Add("完美世界"); Add("WPS 文字"); Add("WPS 表格");
+        var editor=new LayoutEditor(d);
+        RuleEngine.Assign(d,d.Items.Values);
+        foreach(var (item,target) in cases) Check(editor.Owner(editor.Primary(item.Id)!).Id==target,"smart classification "+target);
+        Check(d.Fences.All(f=>f.OrderedBundleIds.Count+f.DockItemIds.Count>0) &&
+            editor.Primary(game.Id)!.CompanionItemIds.Contains(tool.Id),"dynamic categories preserve pairing");
+        var live=d.Items.Keys.ToHashSet();
+        var now=DateTime.UtcNow;
+        SmartDesktop.Recommend(d,live,now);
+        var favs=FavoritesService.ResolveLive(d,live);
+        Check(favs.Count<=12 && favs.SelectMany(f=>f.LiveMemberIds).Distinct().Count()==favs.Sum(f=>f.LiveMemberIds.Count),
+            "recommendations avoid suite and pair duplicates");
+        var pinned=d.Stage.Favorites[0];
+        d.SuggestedKeys.Remove(FavoritesService.KeyOf(pinned));
+        var used=cases[0].Item1;
+        SmartDesktop.Record(d,used.Id,now.AddDays(-31));
+        SmartDesktop.Record(d,used.Id,now);
+        SmartDesktop.Recommend(d,live,now);
+        Check(d.Stage.Favorites[0]==pinned && d.Stage.Favorites[1].RefId==used.Id && d.LaunchHistory[used.Id].Count==1,
+            "recommendations respect pinned positions and expire old events");
+        FavoritesService.Remove(d,"item",used.Id);
+        SmartDesktop.Recommend(d,live,now);
+        Check(!d.Stage.Favorites.Any(f=>f.RefId==used.Id),"removed recommendation stays hidden");
+        d.PreviewPending=false;
+        editor.Place(used.Id,editor.Games!);
+        d.CategoryRules[SmartDesktop.RuleKey(used)]=editor.Games!.Id;
+        var same=Add("另一个快捷方式",used.TargetPath);
+        RuleEngine.Assign(d,d.Items.Values);
+        Check(editor.Owner(editor.Primary(used.Id)!)==editor.Games && editor.Owner(editor.Primary(same.Id)!)==editor.Games,
+            "manual assignment survives rescan and wins for new shortcut");
     }
 
     private static void RunM1M2Checks()
@@ -163,6 +219,7 @@ internal static class Program
         Check(count == 1, "dual-folder burst debounced");
 
         var framingDoc = new LayoutDocument();
+        framingDoc.Settings.WorkspaceMode = WorkspaceMode.ClassicFences;
         RuleEngine.EnsureFences(framingDoc);
         MonitorLayoutService.ApplyGalleryFraming(framingDoc.Fences, "PRIMARY", 1920, 1040);
         var top3 = framingDoc.Fences.Take(3).ToArray();
@@ -331,6 +388,15 @@ internal static class Program
             Check(StartupService.SetEnabled(false, store, canonical, debugOverride: false) && store.Value is null && store.Deletes == 1,
                 "m3-1.1 P1-5 eligible release disables owned startup entry");
         }
+
+        // Per-user installer default path (%LOCALAPPDATA%\Programs\DeskLattice\DeskLattice.exe) is eligible & self-owned
+        string installedPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "DeskLattice", "DeskLattice.exe");
+        var installedStore = new FakeStartupStore($"\"{installedPath}\"");
+        Check(StartupService.IsEligibleReleaseExecutable(installedPath, debugOverride: false) &&
+              StartupService.IsOwnedProjectStartupPath(installedPath, installedPath) &&
+              StartupService.ReconcileExistingEntry(installedStore, installedPath, debugOverride: false) == StartupReconcileOutcome.AlreadyCurrent &&
+              StartupService.SetEnabled(false, installedStore, installedPath, debugOverride: false) && installedStore.Value is null,
+            "m3-1.1 per-user installer path is eligible and cleanly reconciles/disables its own startup entry");
     }
 
     private static void RunM31WatchdogAndBaselineChecks()

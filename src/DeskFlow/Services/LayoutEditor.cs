@@ -4,13 +4,19 @@ namespace DeskFlow.Services;
 internal sealed class LayoutEditor(LayoutDocument doc)
 {
     internal FenceRecord? Games => doc.Fences.Find(f => f.Id == "game");
-    internal FenceRecord Suggest(ItemRecord item) =>
-        doc.Fences.Find(f => f.Id == RuleEngine.Category(item)) ?? doc.Fences.Find(f => f.Id == "files") ?? doc.Fences[0];
+    internal FenceRecord Suggest(ItemRecord item)
+    {
+        var id = doc.SmartGrouping ? SmartDesktop.Suggest(doc,item) : RuleEngine.Category(item);
+        return doc.Fences.Find(f=>f.Id==id) ?? doc.Fences.Find(f=>f.Id=="files") ?? doc.Fences[0];
+    }
     internal bool Referenced(string id) => doc.Fences.Any(f => f.DockItemIds.Contains(id)) ||
         doc.Bundles.Values.Any(b => b.PrimaryItemId == id || b.CompanionItemIds.Contains(id));
     internal BundleRecord? Primary(string id) => doc.Bundles.Values.FirstOrDefault(b => b.Mode != "suite" && b.PrimaryItemId == id);
     internal FenceRecord Owner(BundleRecord b) => doc.Fences.First(f => f.OrderedBundleIds.Contains(b.Id));
     internal static IEnumerable<string> Members(BundleRecord b) => b.CompanionItemIds.Prepend(b.PrimaryItemId);
+    internal static IEnumerable<string> OrderedTools(BundleRecord b) =>
+        b.LaunchChain.Select(s => s.ItemId).Where(b.CompanionItemIds.Contains)
+            .Concat(b.CompanionItemIds).Distinct();
 
     internal FenceRecord Add(string title)
     {

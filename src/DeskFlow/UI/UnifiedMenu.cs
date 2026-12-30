@@ -57,6 +57,7 @@ internal sealed class UnifiedMenuWindow : Window
     private int openSubmenuIndex = -1;
     private int highlightedIndex = -1;
     private int pendingHoverIndex = -1;
+    private int pressedIndex = -1;
     private bool isClosing;
     private bool suppressDeactivate;
 
@@ -94,7 +95,7 @@ internal sealed class UnifiedMenuWindow : Window
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto
             },
             MinWidth = BaseWidth,
-            MaxWidth = 340,
+            MaxWidth = 380,
             CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(1),
             BorderBrush = SurfaceKit.Edge,
@@ -199,7 +200,7 @@ internal sealed class UnifiedMenuWindow : Window
     private void ShowPlaced(double scale, Rect work, Func<double, double, (double X, double Y)> place)
     {
         frame.MaxHeight = Math.Max(1, Math.Floor((work.Height - 8) / scale) - 2 * OuterShadowMargin);
-        frame.MaxWidth = Math.Clamp(Math.Floor((work.Width - 8) / scale) - 2 * OuterShadowMargin, 1, 340);
+        frame.MaxWidth = Math.Clamp(Math.Floor((work.Width - 8) / scale) - 2 * OuterShadowMargin, 1, 380);
         frame.MinWidth = Math.Min(BaseWidth, frame.MaxWidth);
         frame.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var initial = place(Math.Ceiling(frame.DesiredSize.Width * scale),
@@ -392,18 +393,26 @@ internal sealed class UnifiedMenuWindow : Window
                 };
                 row.MouseLeave += (_, _) =>
                 {
-                    if (pendingHoverIndex == rowIndex && spec.HasChildren)
+                    if (pressedIndex == rowIndex) pressedIndex = -1;
+                    if (pendingHoverIndex == rowIndex)
+                    {
+                        pendingHoverIndex = -1;
                         submenuHoverTimer.Stop();
+                    }
                     if (highlightedIndex == rowIndex && openSubmenuIndex != rowIndex) SetHighlight(-1);
                 };
                 row.MouseLeftButtonDown += (_, e) =>
                 {
                     e.Handled = true;
+                    pressedIndex = rowIndex;
                     row.Background = SurfaceKit.ColorBrush(SurfaceKit.IsLight ? "#1E000000" : "#26FFFFFF");
                 };
                 row.MouseLeftButtonUp += (_, e) =>
                 {
                     e.Handled = true;
+                    if (pressedIndex != rowIndex) return;
+                    pressedIndex = -1;
+                    SetHighlight(rowIndex);
                     ActivateIndex(rowIndex);
                 };
             }
@@ -429,6 +438,9 @@ internal sealed class UnifiedMenuWindow : Window
     internal bool HandleNavigationKeyForTest(Key key)
     {
         if (interactiveRows.Count == 0) return false;
+        submenuHoverTimer.Stop();
+        pendingHoverIndex = -1;
+        if (key is Key.Down or Key.Up) CloseChildSubmenu();
         switch (key)
         {
             case Key.Down:

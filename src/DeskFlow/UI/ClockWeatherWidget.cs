@@ -58,6 +58,7 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
     internal bool IsDateVisible => dateText.Visibility == Visibility.Visible;
     internal bool IsDetailOpen => detailPopup.IsOpen;
     internal Border WeatherPillElement => weatherPill;
+    internal TextBlock ClockGrip => clockText;
 
     internal ClockWeatherWidget(bool startTimer = true)
     {
@@ -173,7 +174,7 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
             Padding = new Thickness(14, 12, 14, 12),
             Margin = new Thickness(10),
             MinWidth = 236,
-            MaxWidth = 286,
+            MaxWidth = 316,
             Effect = new DropShadowEffect
             {
                 Color = Colors.Black,
@@ -259,6 +260,7 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
         cityText.FontSize = m.WeatherFontSize;
         weatherText.FontSize = m.WeatherFontSize;
         weatherPill.MaxWidth = Math.Max(180, m.Bounds.Width - 12);
+        weatherPill.Padding = new Thickness(HorizontalAlignment == HorizontalAlignment.Left ? 0 : 11,4,11,4);
         weatherPill.Margin = new Thickness(0, m.ClockWeatherGap, 0, 0);
         UpdateDateVisibility();
     }
@@ -296,11 +298,38 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
         dateText.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    internal void ApplyLanguage()
+    {
+        UpdateClock(DateTime.Now, forceDateRefresh: true);
+        RenderWeather(lastSnapshot, hasConfiguredCity, lastSnapshot?.CityName ?? "", autoLocateEnabled, lastState);
+    }
+
     internal static string FormatDateLine(DateTime now, bool includeDate, bool includeWeekday)
     {
-        if (includeDate && includeWeekday) return now.ToString("M月d日 dddd", ZhCulture);
-        if (includeDate) return now.ToString("M月d日", ZhCulture);
-        if (includeWeekday) return now.ToString("dddd", ZhCulture);
+        var culture = I18n.CurrentCulture;
+        string code = I18n.CurrentCode;
+        if (includeDate && includeWeekday)
+        {
+            return code switch
+            {
+                "zh-CN" or "zh-TW" => now.ToString("M月d日 dddd", culture),
+                "ja-JP" => now.ToString("M月d日 (ddd)", culture),
+                "ko-KR" => now.ToString("M월 d일 dddd", culture),
+                "en-US" => now.ToString("MMM d, dddd", culture),
+                _ => now.ToString("ddd, d MMM", culture)
+            };
+        }
+        if (includeDate)
+        {
+            return code switch
+            {
+                "zh-CN" or "zh-TW" or "ja-JP" => now.ToString("M月d日", culture),
+                "ko-KR" => now.ToString("M월 d일", culture),
+                "en-US" => now.ToString("MMM d", culture),
+                _ => now.ToString("d MMM", culture)
+            };
+        }
+        if (includeWeekday) return now.ToString("dddd", culture);
         return "";
     }
 
@@ -327,10 +356,10 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
             weatherText.Text = $"{snapshot.ConditionText} {Math.Round(snapshot.TemperatureC):0}°C";
 
             var localTime = snapshot.FetchedAtUtc.ToLocalTime().ToString("HH:mm");
-            string freshness = snapshot.IsStale ? $"缓存 · {localTime} 更新" : $"更新于 {localTime}";
+            string freshness = snapshot.IsStale ? I18n.F("weather.cached_at", localTime) : I18n.F("weather.updated_at", localTime);
             weatherPill.ToolTip =
                 $"{displayCity}  {snapshot.ConditionText} {Math.Round(snapshot.TemperatureC):0}°C\n" +
-                $"体感 {Math.Round(snapshot.ApparentC):0}°C  ·  湿度 {snapshot.HumidityPercent}%  ·  风速 {Math.Round(snapshot.WindKmh):0} km/h\n" +
+                $"{I18n.T("weather.feels_like")} {Math.Round(snapshot.ApparentC):0}°C  ·  {I18n.T("weather.humidity")} {snapshot.HumidityPercent}%  ·  {I18n.T("weather.wind")} {Math.Round(snapshot.WindKmh):0} km/h\n" +
                 freshness;
 
             if (detailPopup.IsOpen) PopulateDetailPopup(snapshot);
@@ -340,10 +369,10 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
             cityText.Text = "";
             cityText.Visibility = Visibility.Collapsed;
             weatherIconBox.Child = BuildVectorIcon(WeatherIconKind.Cloudy);
-            weatherText.Text = string.IsNullOrWhiteSpace(cityName) ? "定位中…" : $"{cityName} --°";
+            weatherText.Text = string.IsNullOrWhiteSpace(cityName) ? I18n.T("weather.locating") : $"{cityName} --°";
             weatherPill.ToolTip = autoLocate
-                ? "正在定位天气（IP 定位受代理影响），点击可手动选择城市"
-                : "正在获取天气，点击可切换城市";
+                ? I18n.T("weather.tip_loading_auto")
+                : I18n.T("weather.tip_loading");
             detailPopup.IsOpen = false;
         }
         else if (state == WeatherStateKind.Failed)
@@ -351,10 +380,10 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
             cityText.Text = "";
             cityText.Visibility = Visibility.Collapsed;
             weatherIconBox.Child = BuildVectorIcon(WeatherIconKind.PartlyCloudyDay);
-            weatherText.Text = "选择城市";
+            weatherText.Text = I18n.T("weather.choose_city");
             weatherPill.ToolTip = autoLocate
-                ? "未能获取位置或天气（IP 定位受代理影响），点击手动选择城市"
-                : "天气获取失败，点击切换或重试";
+                ? I18n.T("weather.tip_failed_auto")
+                : I18n.T("weather.tip_failed");
             detailPopup.IsOpen = false;
         }
         else
@@ -362,8 +391,8 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
             cityText.Text = "";
             cityText.Visibility = Visibility.Collapsed;
             weatherIconBox.Child = BuildVectorIcon(WeatherIconKind.PartlyCloudyDay);
-            weatherText.Text = "选择城市";
-            weatherPill.ToolTip = "点击选择天气城市";
+            weatherText.Text = I18n.T("weather.choose_city");
+            weatherPill.ToolTip = I18n.T("weather.tip_click_choose");
             detailPopup.IsOpen = false;
         }
     }
@@ -399,7 +428,7 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
         var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
         titleStack.Children.Add(new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(displayCity) ? "当前位置" : displayCity,
+            Text = string.IsNullOrWhiteSpace(displayCity) ? I18n.T("weather.current_location") : displayCity,
             FontFamily = TileVisuals.StageTextFont,
             FontSize = 14.5,
             FontWeight = FontWeights.SemiBold,
@@ -417,11 +446,10 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
         headerDock.Children.Add(titleStack);
         detailBody.Children.Add(headerDock);
 
-        // Compact 3-column metrics grid: 体感 / 湿度 / 风速
         var metricsGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 2, 0, 8) };
-        metricsGrid.Children.Add(BuildMetricCell("体感", $"{Math.Round(snapshot.ApparentC):0}°C"));
-        metricsGrid.Children.Add(BuildMetricCell("湿度", $"{snapshot.HumidityPercent}%"));
-        metricsGrid.Children.Add(BuildMetricCell("风速", $"{Math.Round(snapshot.WindKmh):0} km/h"));
+        metricsGrid.Children.Add(BuildMetricCell(I18n.T("weather.feels_like"), $"{Math.Round(snapshot.ApparentC):0}°C"));
+        metricsGrid.Children.Add(BuildMetricCell(I18n.T("weather.humidity"), $"{snapshot.HumidityPercent}%"));
+        metricsGrid.Children.Add(BuildMetricCell(I18n.T("weather.wind"), $"{Math.Round(snapshot.WindKmh):0} km/h"));
         detailBody.Children.Add(metricsGrid);
 
         detailBody.Children.Add(new Border
@@ -433,9 +461,9 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
 
         var localTime = snapshot.FetchedAtUtc.ToLocalTime().ToString("HH:mm");
         string statusLine = snapshot.IsStale
-            ? $"缓存数据 · {localTime} 更新"
-            : $"更新于 {localTime}";
-        if (autoLocateEnabled) statusLine += " · IP 定位受代理影响";
+            ? I18n.F("weather.cached_data_at", localTime)
+            : I18n.F("weather.updated_at", localTime);
+        if (autoLocateEnabled) statusLine += " · " + I18n.T("weather.windows_location_tag");
         detailBody.Children.Add(new TextBlock
         {
             Text = statusLine,
@@ -447,14 +475,14 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
         });
 
         var actions = new UniformGrid { Columns = 2 };
-        var switchBtn = SurfaceKit.Button("切换城市", () =>
+        var switchBtn = SurfaceKit.Button(I18n.T("weather.switch_city"), () =>
         {
             detailPopup.IsOpen = false;
             PickCityRequested?.Invoke();
         });
         switchBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
         switchBtn.Padding = new Thickness(8, 5, 8, 5);
-        var refreshBtn = SurfaceKit.Button("刷新", () =>
+        var refreshBtn = SurfaceKit.Button(I18n.T("app.refresh"), () =>
         {
             detailPopup.IsOpen = false;
             RefreshRequested?.Invoke();
@@ -493,17 +521,17 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
     private ContextMenu BuildContextMenu()
     {
         var menu = new ContextMenu();
-        var city = new MenuItem { Header = "切换城市…" };
+        var city = new MenuItem { Header = I18n.T("weather.switch_city_menu") };
         city.Click += (_, _) => PickCityRequested?.Invoke();
         menu.Items.Add(city);
 
-        var refresh = new MenuItem { Header = "刷新天气", IsEnabled = hasConfiguredCity || autoLocateEnabled };
+        var refresh = new MenuItem { Header = I18n.T("weather.refresh_weather"), IsEnabled = hasConfiguredCity || autoLocateEnabled };
         refresh.Click += (_, _) => RefreshRequested?.Invoke();
         menu.Items.Add(refresh);
 
         menu.Items.Add(new Separator());
 
-        var auto = new MenuItem { Header = "允许自动定位", IsCheckable = true, IsChecked = autoLocateEnabled };
+        var auto = new MenuItem { Header = I18n.T("settings.auto_locate"), IsCheckable = true, IsChecked = autoLocateEnabled };
         auto.Click += (_, _) => AutoLocateToggled?.Invoke(auto.IsChecked);
         menu.Items.Add(auto);
 

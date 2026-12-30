@@ -43,6 +43,8 @@ internal readonly record struct MediaPlaybackCapabilities(
 {
     internal static readonly MediaPlaybackCapabilities Basic =
         new(true, true, true, true, true, false, false, false);
+    internal static readonly MediaPlaybackCapabilities ReadOnly =
+        new(false, false, false, false, false, false, false, false);
 }
 
 internal sealed record MediaSessionDescriptor(
@@ -212,6 +214,8 @@ internal sealed class MediaSessionService : IDisposable
         var snap = Current;
         long gen = snap.SessionGeneration;
         var caps = snap.EffectiveCapabilities;
+        if (!caps.CanPlay && !caps.CanPause && !caps.CanTogglePlayPause)
+            return MediaCommandStatus.Rejected;
         bool isPlaying = snap.PlaybackState == MediaPlaybackState.Playing;
 
         MediaCommandStatus primary;
@@ -285,13 +289,19 @@ internal sealed class MediaSessionService : IDisposable
     internal Task<MediaCommandStatus> SkipPreviousAsync()
     {
         if (disposed) return Task.FromResult(MediaCommandStatus.StaleCancelled);
-        return backend.TrySkipPreviousAsync(Current.SessionGeneration, CancellationToken.None);
+        var snap = Current;
+        if (!snap.EffectiveCapabilities.CanPrevious)
+            return Task.FromResult(MediaCommandStatus.Rejected);
+        return backend.TrySkipPreviousAsync(snap.SessionGeneration, CancellationToken.None);
     }
 
     internal Task<MediaCommandStatus> SkipNextAsync()
     {
         if (disposed) return Task.FromResult(MediaCommandStatus.StaleCancelled);
-        return backend.TrySkipNextAsync(Current.SessionGeneration, CancellationToken.None);
+        var snap = Current;
+        if (!snap.EffectiveCapabilities.CanNext)
+            return Task.FromResult(MediaCommandStatus.Rejected);
+        return backend.TrySkipNextAsync(snap.SessionGeneration, CancellationToken.None);
     }
 
     internal Task<MediaCommandStatus> SeekAsync(long expectedSessionGen, string expectedTrackKey, TimeSpan position)
@@ -378,7 +388,7 @@ internal sealed class MediaSessionService : IDisposable
             }
 
             string sourceDisplay = FriendlySourceName(raw.SourceAppId);
-            string title = string.IsNullOrWhiteSpace(raw.Title) ? "未知曲目" : raw.Title.Trim();
+            string title = string.IsNullOrWhiteSpace(raw.Title) ? DeskFlow.Services.I18n.T("media.unknown_track") : raw.Title.Trim();
             string artist = raw.Artist?.Trim() ?? "";
             string album = raw.AlbumTitle?.Trim() ?? "";
             string sessionKey = raw.ActiveSessionKey ?? "";
@@ -647,27 +657,54 @@ internal sealed class MediaSessionService : IDisposable
     internal static bool IsDomesticMusic(string id) => FriendlySourceName(id) is
         "网易云音乐" or "QQ 音乐" or "酷狗音乐" or "酷我音乐" or "汽水音乐" or "咪咕音乐";
 
+    internal static bool IsBrowser(string? id) => FriendlySourceName(id) is
+        "Microsoft Edge" or "Google Chrome" or "Firefox" or "Brave" or "Opera" or
+        "Vivaldi" or "Arc" or "Waterfox" or "Zen" or "360 浏览器" or "QQ 浏览器" or "夸克浏览器";
+
+    private static readonly string[] DomesticTitleSuffixes =
+    [
+        " - 网易云音乐", " - QQ音乐", " - QQ 音乐", " - 酷狗音乐", " - 酷我音乐", " - 汽水音乐", " - 咪咕音乐"
+    ];
+
     internal static (string Title, string Artist) NormalizeTrack(string id, string title, string artist)
     {
         if (!IsDomesticMusic(id) || !string.IsNullOrWhiteSpace(artist)) return (title, artist);
-        int split = title.LastIndexOf(" - ", StringComparison.Ordinal);
-        return split > 0 && split + 3 < title.Length
-            ? (title[..split].Trim(), title[(split + 3)..].Trim()) : (title, artist);
+        string cleaned = title.Trim();
+        foreach (string suffix in DomesticTitleSuffixes)
+        {
+            if (cleaned.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && cleaned.Length > suffix.Length)
+            {
+                cleaned = cleaned[..^suffix.Length].Trim();
+                break;
+            }
+        }
+        int split = cleaned.LastIndexOf(" - ", StringComparison.Ordinal);
+        return split > 0 && split + 3 < cleaned.Length
+            ? (cleaned[..split].Trim(), cleaned[(split + 3)..].Trim()) : (cleaned, artist);
     }
 
     internal static string FriendlySourceName(string? aumid)
     {
-        if (string.IsNullOrWhiteSpace(aumid)) return "系统媒体";
+        if (string.IsNullOrWhiteSpace(aumid)) return DeskFlow.Services.I18n.T("media.system_media");
         string lower = aumid.ToLowerInvariant();
-        if (lower.Contains("cloudmusic") || lower.Contains("netease")) return "网易云音乐";
+        if (lower.Contains("cloudmusic") || lower.Contains("netease") || lower.Contains("网易云音乐")) return "网易云音乐";
         if (lower.Contains("qqmusic") || lower.Contains("qq 音乐") || lower.Contains("qq音乐") || lower.Contains("qq music")) return "QQ 音乐";
         if (lower.Contains("qishui") || lower.Contains("sodamusic") || lower.Contains("汽水音乐")) return "汽水音乐";
         if (lower.Contains("migumusic") || lower.Contains("咪咕音乐")) return "咪咕音乐";
-        if (lower.Contains("网易云音乐")) return "网易云音乐";
         if (lower.Contains("spotify")) return "Spotify";
         if (lower.Contains("msedge") || lower.Contains("edge")) return "Microsoft Edge";
+        if (lower.Contains("360chrome") || lower.Contains("360se")) return "360 浏览器";
+        if (lower.Contains("qqbrowser")) return "QQ 浏览器";
+        if (lower.Contains("quark")) return "夸克浏览器";
         if (lower.Contains("chrome")) return "Google Chrome";
-        if (lower.Contains("firefox")) return "Firefox";
+        if (lower.Contains("firefox") || lower.Contains("mozilla") ||
+            lower.Contains("308046b0af4a39cb") || lower.Contains("e7cf176e110c211b")) return "Firefox";
+        if (lower.Contains("brave")) return "Brave";
+        if (lower.Contains("opera")) return "Opera";
+        if (lower.Contains("vivaldi")) return "Vivaldi";
+        if (lower.Contains("waterfox")) return "Waterfox";
+        if (lower is "arc" or "arc.exe" || lower.Contains("thebrowsercompany")) return "Arc";
+        if (lower is "zen" or "zen.exe" || lower.Contains("zen-browser")) return "Zen";
         if (lower.Contains("kugou") || lower.Contains("酷狗")) return "酷狗音乐";
         if (lower.Contains("kuwo") || lower.Contains("kwmusic") || lower.Contains("酷我")) return "酷我音乐";
         if (lower.Contains("applemusic") || lower.Contains("itunes")) return "Apple Music";
@@ -682,7 +719,103 @@ internal sealed class MediaSessionService : IDisposable
         if (bang > 0) trimmed = trimmed[..bang];
         int underscore = trimmed.IndexOf('_');
         if (underscore > 0) trimmed = trimmed[..underscore];
-        return string.IsNullOrWhiteSpace(trimmed) ? "系统媒体" : trimmed;
+        return string.IsNullOrWhiteSpace(trimmed) ? DeskFlow.Services.I18n.T("media.system_media") : trimmed;
+    }
+
+    internal readonly record struct SessionCandidate(
+        string Key,
+        string SourceAppId,
+        string DisplayName,
+        MediaPlaybackState State,
+        bool IsGsmtc,
+        bool IsSystemCurrent);
+
+    /// <summary>
+    /// Deterministic target session selector shared by GSMTC + local WASAPI fallback:
+    /// 1. Explicit user pin always wins (and migrates smoothly if a pinned local:* source upgrades to GSMTC);
+    /// 2. Auto mode keeps Windows GetCurrentSession() when it is actively Playing;
+    /// 3. Otherwise promotes an actively Playing source (music apps, Spotify, or browsers) over Paused/Stopped ones;
+    /// 4. When multiple sources are Playing simultaneously, prefers the previous active source or dedicated music apps over browsers;
+    /// 5. When nothing is Playing, retains Windows current session, previous active session, or first available session.
+    /// </summary>
+    internal static int SelectTargetSession(
+        IReadOnlyList<SessionCandidate> candidates,
+        ref string? pinnedSessionKey,
+        string previousActiveKey,
+        string? previousPinnedDisplayName = null)
+    {
+        if (candidates.Count == 0)
+        {
+            pinnedSessionKey = null;
+            return -1;
+        }
+
+        if (pinnedSessionKey is not null)
+        {
+            for (int i = 0; i < candidates.Count; i++)
+                if (string.Equals(candidates[i].Key, pinnedSessionKey, StringComparison.Ordinal))
+                    return i;
+
+            // Smooth upgrade: if a pinned local:* source started reporting GSMTC, keep the pin on its GSMTC key!
+            if (!string.IsNullOrWhiteSpace(previousPinnedDisplayName))
+            {
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    if (candidates[i].IsGsmtc &&
+                        string.Equals(candidates[i].DisplayName, previousPinnedDisplayName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        pinnedSessionKey = candidates[i].Key;
+                        return i;
+                    }
+                }
+            }
+
+            pinnedSessionKey = null;
+        }
+
+        int sysIdx = -1;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            if (candidates[i].IsSystemCurrent) { sysIdx = i; break; }
+        }
+        if (sysIdx >= 0 && candidates[sysIdx].State == MediaPlaybackState.Playing)
+            return sysIdx;
+
+        var playingIdx = new List<int>();
+        for (int i = 0; i < candidates.Count; i++)
+            if (candidates[i].State == MediaPlaybackState.Playing) playingIdx.Add(i);
+
+        if (playingIdx.Count == 1)
+            return playingIdx[0];
+
+        if (playingIdx.Count > 1)
+        {
+            // Keep current active source if still playing
+            if (!string.IsNullOrEmpty(previousActiveKey))
+            {
+                foreach (int idx in playingIdx)
+                    if (string.Equals(candidates[idx].Key, previousActiveKey, StringComparison.Ordinal))
+                        return idx;
+            }
+            // Prefer dedicated music/media apps over browsers
+            foreach (int idx in playingIdx)
+                if (!IsBrowser(candidates[idx].SourceAppId))
+                    return idx;
+            // Otherwise prefer GSMTC over local fallback
+            foreach (int idx in playingIdx)
+                if (candidates[idx].IsGsmtc)
+                    return idx;
+            return playingIdx[0];
+        }
+
+        if (sysIdx >= 0) return sysIdx;
+        if (!string.IsNullOrEmpty(previousActiveKey))
+        {
+            for (int i = 0; i < candidates.Count; i++)
+                if (string.Equals(candidates[i].Key, previousActiveKey, StringComparison.Ordinal))
+                    return i;
+        }
+        return 0;
     }
 
     public void Dispose()
@@ -736,6 +869,9 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
 
     private readonly BlockingCollection<Action> queue = new();
     private readonly Thread worker;
+    private readonly ILocalMediaProbe localProbe;
+    private System.Threading.Timer? localPollTimer;
+    private int localPollQueued;
     private volatile bool disposed;
 
     // Owned exclusively by MTA worker thread
@@ -743,20 +879,21 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
     private long currentSessionToken;
     private long sessionsChangedToken;
     private nint sessionPtr;
-    private nint activeCanonicalIdentity;
     private string activeSessionKey = "";
     private string activeTrackKey = "";
     private string? pinnedSessionKey;
+    private string? pinnedDisplayName;
+    private LocalMediaSession? activeLocalSession;
+    private string lastEmittedSignature = "";
     private long mediaPropsToken, playbackInfoToken, timelinePropsToken;
     private long sessionGeneration;
-    private long nextStableId;
-    private readonly Dictionary<nint, string> canonicalToStableKey = [];
     private IReadOnlyList<MediaSessionDescriptor> latestSessions = MediaSnapshot.NoSessions;
 
     public event Action<RawMediaMetadata?>? SessionUpdated;
 
-    internal WinRtGsmtcBackend()
+    internal WinRtGsmtcBackend(ILocalMediaProbe? customLocalProbe = null)
     {
+        localProbe = customLocalProbe ?? new WindowsLocalMediaProbe();
         worker = new Thread(WorkerLoop) { IsBackground = true, Name = "DeskFlow.GsmtcWorker" };
         worker.SetApartmentState(ApartmentState.MTA);
         worker.Start();
@@ -818,7 +955,10 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
                 return;
             }
             pinnedSessionKey = string.IsNullOrWhiteSpace(sessionKey) ? null : sessionKey;
-            BindTargetSessionOnWorker();
+            pinnedDisplayName = pinnedSessionKey is null
+                ? null
+                : latestSessions.FirstOrDefault(s => string.Equals(s.SessionKey, pinnedSessionKey, StringComparison.Ordinal))?.SourceDisplayName;
+            BindTargetSessionOnWorker(forceEmit: true);
             tcs.TrySetResult(true);
         }))
         {
@@ -857,10 +997,16 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
             try
             {
                 // P0-2: Validate session generation (and trackKey for Seek) on the MTA worker BEFORE invoking COM!
-                if (disposed || ct.IsCancellationRequested || sessionPtr == 0 ||
+                if (disposed || ct.IsCancellationRequested ||
                     Volatile.Read(ref sessionGeneration) != expectedSessionGen)
                 {
                     tcs.TrySetResult(MediaCommandStatus.StaleCancelled);
+                    return;
+                }
+                // Never forward commands to a detached or local read-only fallback session!
+                if (activeLocalSession is not null || sessionPtr == 0)
+                {
+                    tcs.TrySetResult(MediaCommandStatus.Rejected);
                     return;
                 }
                 if (expectedTrackKey is not null &&
@@ -906,7 +1052,6 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
         {
             DetachSessionOnWorker();
             DetachManagerOnWorker();
-            canonicalToStableKey.Clear();
             if (comInit) RoUninitialize();
             queue.Dispose();
         }
@@ -925,21 +1070,33 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
             managerPtr = AwaitAsyncOperationPtr(opPtr, IidCompletedSessionManager, TimeSpan.FromSeconds(4));
             if (managerPtr == 0) return false;
 
-            var curCb = WinRtComCallback.Create(IidCurrentSessionChanged, (_, _) => TryPost(BindTargetSessionOnWorker));
+            var curCb = WinRtComCallback.Create(IidCurrentSessionChanged, (_, _) => TryPost(() => BindTargetSessionOnWorker(forceEmit: true)));
             try
             {
                 if (CallAddEvent(managerPtr, 8, curCb.ComPtr, out long tok) >= 0) currentSessionToken = tok;
             }
             finally { curCb.ReleaseInitialRef(); }
 
-            var listCb = WinRtComCallback.Create(IidSessionsChanged, (_, _) => TryPost(BindTargetSessionOnWorker));
+            var listCb = WinRtComCallback.Create(IidSessionsChanged, (_, _) => TryPost(() => BindTargetSessionOnWorker(forceEmit: true)));
             try
             {
                 if (CallAddEvent(managerPtr, 10, listCb.ComPtr, out long tok) >= 0) sessionsChangedToken = tok;
             }
             finally { listCb.ReleaseInitialRef(); }
 
-            BindTargetSessionOnWorker();
+            BindTargetSessionOnWorker(forceEmit: true);
+            localPollTimer = new System.Threading.Timer(_ =>
+            {
+                if (disposed || Interlocked.Exchange(ref localPollQueued, 1) != 0) return;
+                if (!TryPost(() =>
+                {
+                    Interlocked.Exchange(ref localPollQueued, 0);
+                    BindTargetSessionOnWorker(forceEmit: false);
+                }))
+                {
+                    Interlocked.Exchange(ref localPollQueued, 0);
+                }
+            }, null, TimeSpan.FromMilliseconds(1200), TimeSpan.FromMilliseconds(1200));
             return true;
         }
         finally
@@ -949,13 +1106,15 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
         }
     }
 
-    private void BindTargetSessionOnWorker()
+    private void BindTargetSessionOnWorker(bool forceEmit = false)
     {
         if (disposed || managerPtr == 0) return;
 
-        // 1. Enumerate all sessions & assign canonical COM-identity stable keys (P0-2)
-        var livePtrs = new List<(nint Ptr, nint Canonical, string StableKey, string AppId, MediaPlaybackState State)>();
-        var seenCanonicals = new HashSet<nint>();
+        // 1. Enumerate all Windows GSMTC sessions with deterministic AUMID-based keys.
+        // Note: Windows GSMTC returns a fresh WinRT COM proxy (different IUnknown*) on every
+        // GetSessions() / GetCurrentSession() call, so COM pointer identity CANNOT be used as a stable key.
+        var liveGsmtc = new List<(nint Ptr, string StableKey, string AppId, string DisplayName, MediaPlaybackState State)>();
+        var appCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         nint vectorPtr = 0;
         try
         {
@@ -965,17 +1124,13 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
                 for (uint i = 0; i < count; i++)
                 {
                     if (CallUInt32OutPtr(vectorPtr, 6, i, out nint sPtr) < 0 || sPtr == 0) continue;
-                    nint canon = GetCanonicalIdentity(sPtr);
-                    if (canon == 0) { SafeRelease(ref sPtr); continue; }
-                    seenCanonicals.Add(canon);
-                    if (!canonicalToStableKey.TryGetValue(canon, out string? key))
-                    {
-                        key = $"s{++nextStableId}";
-                        canonicalToStableKey[canon] = key;
-                    }
                     string appId = ReadSourceAppId(sPtr);
+                    appCounts.TryGetValue(appId, out int occ);
+                    appCounts[appId] = occ + 1;
+                    string key = occ == 0 ? $"gsmtc:{appId}" : $"gsmtc:{appId}#{occ}";
+                    string display = MediaSessionService.FriendlySourceName(appId);
                     var st = ReadPlaybackStateOnly(sPtr);
-                    livePtrs.Add((sPtr, canon, key, appId, st));
+                    liveGsmtc.Add((sPtr, key, appId, display, st));
                 }
             }
         }
@@ -984,116 +1139,207 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
             SafeRelease(ref vectorPtr);
         }
 
-        // Remove expired canonical identities from table
-        foreach (var stale in canonicalToStableKey.Keys.Where(k => !seenCanonicals.Contains(k)).ToArray())
-            canonicalToStableKey.Remove(stale);
-
-        // 2. Choose target session: pinned (if still alive) -> else GetCurrentSession()
-        nint selectedPtr = 0;
-        nint selectedCanon = 0;
-        string selectedKey = "";
-
-        if (pinnedSessionKey is not null)
+        // 2. Identify Windows' GetCurrentSession() and match it into liveGsmtc by AppId (+ State tie-break).
+        string? sysCurrentKey = null;
+        nint extraCurrentPtr = 0;
+        if (CallOutPtr(managerPtr, 6, out nint curPtr) >= 0 && curPtr != 0)
         {
-            int idx = livePtrs.FindIndex(x => string.Equals(x.StableKey, pinnedSessionKey, StringComparison.Ordinal));
-            if (idx >= 0)
+            string curAppId = ReadSourceAppId(curPtr);
+            var curState = ReadPlaybackStateOnly(curPtr);
+            int matchIdx = -1;
+            var sameApp = new List<int>();
+            for (int i = 0; i < liveGsmtc.Count; i++)
             {
-                selectedPtr = livePtrs[idx].Ptr;
-                selectedCanon = livePtrs[idx].Canonical;
-                selectedKey = livePtrs[idx].StableKey;
-                livePtrs[idx] = (0, selectedCanon, selectedKey, livePtrs[idx].AppId, livePtrs[idx].State);
+                if (string.Equals(liveGsmtc[i].AppId, curAppId, StringComparison.OrdinalIgnoreCase))
+                    sameApp.Add(i);
+            }
+            if (sameApp.Count == 1)
+            {
+                matchIdx = sameApp[0];
+            }
+            else if (sameApp.Count > 1)
+            {
+                matchIdx = sameApp.FirstOrDefault(i => liveGsmtc[i].State == curState);
+                if (liveGsmtc[matchIdx].State != curState) matchIdx = sameApp[0];
+            }
+
+            if (matchIdx >= 0)
+            {
+                sysCurrentKey = liveGsmtc[matchIdx].StableKey;
+                SafeRelease(ref curPtr);
             }
             else
             {
-                // Pinned player closed: fall back gracefully to system current session
-                pinnedSessionKey = null;
+                // Rare case: GetCurrentSession() is not yet listed in GetSessions()
+                string key = $"gsmtc:{curAppId}";
+                liveGsmtc.Add((curPtr, key, curAppId, MediaSessionService.FriendlySourceName(curAppId), curState));
+                sysCurrentKey = key;
             }
         }
 
-        if (selectedPtr == 0)
+        // 3. Collect deduplicated local WASAPI + window fallback sessions (only for apps NOT already in GSMTC!).
+        var gsmtcSources = new HashSet<string>(liveGsmtc.Select(x => x.DisplayName), StringComparer.OrdinalIgnoreCase);
+        var localSessions = new List<LocalMediaSession>();
+        try
         {
-            if (CallOutPtr(managerPtr, 6, out nint curPtr) >= 0 && curPtr != 0)
+            foreach (var loc in localProbe.Snapshot())
             {
-                selectedPtr = curPtr;
-                selectedCanon = GetCanonicalIdentity(curPtr);
-                if (selectedCanon != 0)
-                {
-                    if (!canonicalToStableKey.TryGetValue(selectedCanon, out string? key))
-                    {
-                        key = $"s{++nextStableId}";
-                        canonicalToStableKey[selectedCanon] = key;
-                    }
-                    selectedKey = key;
-                }
+                if (!gsmtcSources.Contains(loc.SourceDisplayName))
+                    localSessions.Add(loc);
             }
         }
+        catch { }
 
-        // When Windows leaves a paused browser selected, prefer a single playing music
-        // session. Never override an explicit pin or a currently playing foreground source.
-        if (pinnedSessionKey is null && (selectedPtr == 0 ||
-            ReadPlaybackStateOnly(selectedPtr) is MediaPlaybackState.Paused or MediaPlaybackState.Stopped))
+        // 4. Build unified candidate list & run deterministic selection.
+        var candidates = new List<MediaSessionService.SessionCandidate>(liveGsmtc.Count + localSessions.Count);
+        foreach (var g in liveGsmtc)
         {
-            var playing = livePtrs.Where(x => x.State == MediaPlaybackState.Playing).Take(2).ToArray();
-            if (playing.Length == 1 && MediaSessionService.IsDomesticMusic(playing[0].AppId))
+            candidates.Add(new MediaSessionService.SessionCandidate(
+                g.StableKey, g.AppId, g.DisplayName, g.State, IsGsmtc: true,
+                IsSystemCurrent: sysCurrentKey is not null && string.Equals(g.StableKey, sysCurrentKey, StringComparison.Ordinal)));
+        }
+        foreach (var loc in localSessions)
+        {
+            candidates.Add(new MediaSessionService.SessionCandidate(
+                loc.SessionKey, loc.SourceAppId, loc.SourceDisplayName, loc.PlaybackState, IsGsmtc: false, IsSystemCurrent: false));
+        }
+
+        int chosenIdx = MediaSessionService.SelectTargetSession(candidates, ref pinnedSessionKey, activeSessionKey, pinnedDisplayName);
+        if (pinnedSessionKey is not null && chosenIdx >= 0)
+            pinnedDisplayName = candidates[chosenIdx].DisplayName;
+        else if (pinnedSessionKey is null)
+            pinnedDisplayName = null;
+
+        string chosenKey = chosenIdx >= 0 ? candidates[chosenIdx].Key : "";
+        nint selectedGsmtcPtr = 0;
+        LocalMediaSession? selectedLocal = null;
+        if (chosenIdx >= 0)
+        {
+            if (chosenIdx < liveGsmtc.Count)
             {
-                var music = playing[0];
-                SafeRelease(ref selectedPtr);
-                selectedPtr = music.Ptr;
-                selectedCanon = music.Canonical;
-                selectedKey = music.StableKey;
-                int index = livePtrs.FindIndex(x => x.StableKey == selectedKey);
-                livePtrs[index] = (0, selectedCanon, selectedKey, music.AppId, music.State);
+                selectedGsmtcPtr = liveGsmtc[chosenIdx].Ptr;
+                var entry = liveGsmtc[chosenIdx];
+                liveGsmtc[chosenIdx] = (0, entry.StableKey, entry.AppId, entry.DisplayName, entry.State);
+            }
+            else
+            {
+                selectedLocal = localSessions[chosenIdx - liveGsmtc.Count];
             }
         }
 
-        // Build immutable session list & release all temporary pointers we didn't claim
-        var descriptors = new List<MediaSessionDescriptor>(livePtrs.Count);
-        foreach (var entry in livePtrs)
+        // Release all unclaimed temporary GSMTC pointers and build immutable session descriptors.
+        var descriptors = new List<MediaSessionDescriptor>(candidates.Count);
+        for (int i = 0; i < candidates.Count; i++)
         {
+            var c = candidates[i];
             descriptors.Add(new MediaSessionDescriptor(
-                entry.StableKey,
-                entry.AppId,
-                MediaSessionService.FriendlySourceName(entry.AppId),
-                entry.State,
-                IsActive: selectedCanon != 0 && entry.Canonical == selectedCanon));
-            nint toFree = entry.Ptr;
+                c.Key, c.SourceAppId, c.DisplayName, c.State,
+                IsActive: i == chosenIdx));
+        }
+        foreach (var g in liveGsmtc)
+        {
+            nint toFree = g.Ptr;
             SafeRelease(ref toFree);
         }
+        SafeRelease(ref extraCurrentPtr);
+
+        bool sessionsChanged = !SessionsEqual(latestSessions, descriptors);
         latestSessions = descriptors;
 
-        // 3. Reuse current binding if identical canonical COM object
-        if (selectedPtr != 0 && selectedCanon != 0 && selectedCanon == activeCanonicalIdentity && sessionPtr != 0)
+        // 5a. Selected target is a GSMTC session
+        if (selectedGsmtcPtr != 0)
         {
-            SafeRelease(ref selectedPtr);
-            activeSessionKey = selectedKey;
-            RefreshActiveSessionOnWorker(Volatile.Read(ref sessionGeneration));
+            activeLocalSession = null;
+            bool canReuse = string.Equals(chosenKey, activeSessionKey, StringComparison.Ordinal) &&
+                            sessionPtr != 0 &&
+                            ReadPlaybackStateOnly(sessionPtr) != MediaPlaybackState.Closed;
+            if (canReuse)
+            {
+                SafeRelease(ref selectedGsmtcPtr);
+                if (forceEmit || sessionsChanged)
+                    RefreshActiveSessionOnWorker(Volatile.Read(ref sessionGeneration));
+                return;
+            }
+
+            DetachSessionOnWorker();
+            long gen = Interlocked.Increment(ref sessionGeneration);
+            sessionPtr = selectedGsmtcPtr;
+            activeSessionKey = chosenKey;
+            lastEmittedSignature = "";
+            SubscribeSessionEvents(gen);
+            RefreshActiveSessionOnWorker(gen);
             return;
         }
 
-        DetachSessionOnWorker();
-        long gen = Interlocked.Increment(ref sessionGeneration);
-
-        if (selectedPtr == 0)
+        // 5b. Selected target is a Local WASAPI/window fallback session (strictly detach any GSMTC sessionPtr!)
+        if (selectedLocal is not null)
         {
-            activeCanonicalIdentity = 0;
-            activeSessionKey = "";
-            activeTrackKey = "";
+            bool switching = !string.Equals(activeSessionKey, selectedLocal.SessionKey, StringComparison.Ordinal) || sessionPtr != 0;
+            DetachSessionOnWorker();
+            long gen = switching ? Interlocked.Increment(ref sessionGeneration) : Volatile.Read(ref sessionGeneration);
+            activeSessionKey = selectedLocal.SessionKey;
+            activeLocalSession = selectedLocal;
+            activeTrackKey = $"{activeSessionKey}|{selectedLocal.SourceAppId}|{selectedLocal.Title}|{selectedLocal.Artist}|";
+
+            string sig = BuildLocalSignature(selectedLocal, descriptors, pinnedSessionKey);
+            if (!forceEmit && !switching && !sessionsChanged && string.Equals(sig, lastEmittedSignature, StringComparison.Ordinal))
+                return;
+
+            lastEmittedSignature = sig;
             SessionUpdated?.Invoke(new RawMediaMetadata(
-                "", "", "", "", MediaPlaybackState.Closed,
-                TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, DateTime.UtcNow, null,
-                HasActiveSession: false,
+                selectedLocal.SourceAppId,
+                selectedLocal.Title,
+                selectedLocal.Artist,
+                "",
+                selectedLocal.PlaybackState,
+                TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero,
+                DateTime.UtcNow,
+                null,
+                HasActiveSession: true,
                 SessionGeneration: gen,
-                ActiveSessionKey: "",
+                ActiveSessionKey: activeSessionKey,
+                Capabilities: MediaPlaybackCapabilities.ReadOnly,
                 AvailableSessions: latestSessions,
                 PinnedSessionKey: pinnedSessionKey));
             return;
         }
 
-        sessionPtr = selectedPtr;
-        activeCanonicalIdentity = selectedCanon;
-        activeSessionKey = selectedKey;
-        SubscribeSessionEvents(gen);
-        RefreshActiveSessionOnWorker(gen);
+        // 5c. No active session at all
+        bool hadSession = sessionPtr != 0 || activeLocalSession is not null || !string.IsNullOrEmpty(activeSessionKey);
+        DetachSessionOnWorker();
+        activeLocalSession = null;
+        if (!forceEmit && !hadSession && !sessionsChanged) return;
+
+        long emptyGen = hadSession ? Interlocked.Increment(ref sessionGeneration) : Volatile.Read(ref sessionGeneration);
+        activeSessionKey = "";
+        activeTrackKey = "";
+        lastEmittedSignature = "EMPTY";
+        SessionUpdated?.Invoke(new RawMediaMetadata(
+            "", "", "", "", MediaPlaybackState.Closed,
+            TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, DateTime.UtcNow, null,
+            HasActiveSession: false,
+            SessionGeneration: emptyGen,
+            ActiveSessionKey: "",
+            AvailableSessions: latestSessions,
+            PinnedSessionKey: pinnedSessionKey));
+    }
+
+    private static bool SessionsEqual(IReadOnlyList<MediaSessionDescriptor> a, IReadOnlyList<MediaSessionDescriptor> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+            if (a[i] != b[i]) return false;
+        return true;
+    }
+
+    private static string BuildLocalSignature(LocalMediaSession loc, IReadOnlyList<MediaSessionDescriptor> sessions, string? pinned)
+    {
+        var sb = new System.Text.StringBuilder(160);
+        sb.Append(loc.SessionKey).Append('|').Append(loc.Title).Append('|').Append(loc.Artist)
+          .Append('|').Append((int)loc.PlaybackState).Append('|').Append(pinned ?? "");
+        foreach (var s in sessions)
+            sb.Append(';').Append(s.SessionKey).Append(':').Append((int)s.PlaybackState).Append(':').Append(s.IsActive ? '1' : '0');
+        return sb.ToString();
     }
 
     private void SubscribeSessionEvents(long gen)
@@ -1101,21 +1347,28 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
         if (sessionPtr == 0) return;
 
         int queued = 0;
-        void QueueRefresh()
+        void QueueRefresh(bool rebindOnPause = false)
         {
             if (Volatile.Read(ref sessionGeneration) != gen ||
                 Interlocked.Exchange(ref queued, 1) != 0) return;
             if (!TryPost(() =>
             {
                 Interlocked.Exchange(ref queued, 0);
+                if (Volatile.Read(ref sessionGeneration) != gen || sessionPtr == 0) return;
+                if (rebindOnPause && pinnedSessionKey is null &&
+                    ReadPlaybackStateOnly(sessionPtr) is MediaPlaybackState.Paused or MediaPlaybackState.Stopped or MediaPlaybackState.Closed)
+                {
+                    BindTargetSessionOnWorker(forceEmit: true);
+                    return;
+                }
                 RefreshActiveSessionOnWorker(gen);
             })) Interlocked.Exchange(ref queued, 0);
         }
 
-        void Hook(int addSlot, Guid iid, out long token)
+        void Hook(int addSlot, Guid iid, out long token, bool rebindOnPause = false)
         {
             token = 0;
-            var cb = WinRtComCallback.Create(iid, (_, _) => QueueRefresh());
+            var cb = WinRtComCallback.Create(iid, (_, _) => QueueRefresh(rebindOnPause));
             try
             {
                 if (CallAddEvent(sessionPtr, addSlot, cb.ComPtr, out long t) >= 0) token = t;
@@ -1124,7 +1377,7 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
         }
 
         Hook(29, IidMediaPropsChanged, out mediaPropsToken);
-        Hook(27, IidPlaybackInfoChanged, out playbackInfoToken);
+        Hook(27, IidPlaybackInfoChanged, out playbackInfoToken, rebindOnPause: true);
         Hook(25, IidTimelinePropsChanged, out timelinePropsToken);
     }
 
@@ -1278,6 +1531,16 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
             };
         }
 
+        if (latestSessions.Count > 0)
+        {
+            var updatedList = new List<MediaSessionDescriptor>(latestSessions.Count);
+            foreach (var s in latestSessions)
+                updatedList.Add(string.Equals(s.SessionKey, activeSessionKey, StringComparison.Ordinal)
+                    ? s with { PlaybackState = state, IsActive = true }
+                    : s with { IsActive = false });
+            latestSessions = updatedList;
+        }
+
         try
         {
             SessionUpdated?.Invoke(new RawMediaMetadata(
@@ -1297,14 +1560,6 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
         {
             SafeRelease(ref thumbRef);
         }
-    }
-
-    private static nint GetCanonicalIdentity(nint comPtr)
-    {
-        if (comPtr == 0) return 0;
-        if (Marshal.QueryInterface(comPtr, in IidIUnknown, out nint unk) < 0 || unk == 0) return 0;
-        Marshal.Release(unk);
-        return unk;
     }
 
     private static string ReadSourceAppId(nint ptr) =>
@@ -1375,7 +1630,6 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
         if (playbackInfoToken != 0) { CallRemoveEvent(sessionPtr, 28, playbackInfoToken); playbackInfoToken = 0; }
         if (timelinePropsToken != 0) { CallRemoveEvent(sessionPtr, 26, timelinePropsToken); timelinePropsToken = 0; }
         SafeRelease(ref sessionPtr);
-        activeCanonicalIdentity = 0;
         activeTrackKey = "";
     }
 
@@ -1399,6 +1653,8 @@ internal sealed class WinRtGsmtcBackend : IMediaSessionBackend
         if (disposed) return;
         disposed = true;
         Interlocked.Increment(ref sessionGeneration);
+        try { localPollTimer?.Dispose(); } catch { }
+        localPollTimer = null;
         try { queue.CompleteAdding(); } catch { }
         if (Thread.CurrentThread != worker) worker.Join(TimeSpan.FromSeconds(1.5));
     }

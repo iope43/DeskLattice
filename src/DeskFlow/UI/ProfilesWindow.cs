@@ -11,12 +11,12 @@ internal sealed class ProfilesWindow : Flyout
     private readonly App app;
     private readonly StackPanel list = new();
 
-    internal ProfilesWindow(App app) : base(440, "布局存档")
+    internal ProfilesWindow(App app) : base(460, I18n.T("profiles.title"))
     {
         this.app = app;
-        Heading("布局存档");
+        Heading(I18n.T("profiles.title"));
         Panel.Children.Add(Scroll(list, 360));
-        var add = Button("+ 保存当前布局", () => app.SaveProfileAs(), true);
+        var add = Button(I18n.T("profiles.save_current"), () => app.SaveProfileAs(), true);
         var bar = Line(new Border(), add);
         bar.Margin = new(0, 12, 0, 0);
         Panel.Children.Add(bar);
@@ -28,22 +28,25 @@ internal sealed class ProfilesWindow : Flyout
         list.Children.Clear();
         string? active = app.Document.ActiveProfileId;
 
-        list.Children.Add(SectionLabel("内置方案"));
-        list.Children.Add(BuiltInRow("画廊留白（上下三栏）", ProfileService.BuiltInGalleryId, active == ProfileService.BuiltInGalleryId));
-        list.Children.Add(BuiltInRow("顶栏卷起（纯享壁纸）", ProfileService.BuiltInRibbonId, active == ProfileService.BuiltInRibbonId));
-
-        list.Children.Add(new Border { Height = 1, Background = Divider, Margin = new(0, 8, 0, 8) });
-        list.Children.Add(SectionLabel("我的存档"));
-
-        if (app.Document.Profiles.Count == 0)
+        if (ProfileService.Scope(app.Document) is null)
         {
-            var empty = Text("尚未保存自定义存档", 12.5, Muted);
+            list.Children.Add(SectionLabel(I18n.T("profiles.builtin")));
+            list.Children.Add(BuiltInRow(I18n.T("layout.gallery_preset"), ProfileService.BuiltInGalleryId, active == ProfileService.BuiltInGalleryId));
+            list.Children.Add(BuiltInRow(I18n.T("layout.ribbon_preset"), ProfileService.BuiltInRibbonId, active == ProfileService.BuiltInRibbonId));
+            list.Children.Add(new Border { Height = 1, Background = Divider, Margin = new(0, 8, 0, 8) });
+        }
+        var visible = ProfileService.Visible(app.Document).ToArray();
+        list.Children.Add(SectionLabel(I18n.F("profiles.mine", ProfileService.LayoutName(app.Document))));
+
+        if (visible.Length == 0)
+        {
+            var empty = Text(I18n.T("profiles.empty"), 12.5, Muted);
             empty.Margin = new(4, 8, 4, 8);
             list.Children.Add(empty);
             return;
         }
 
-        foreach (var p in app.Document.Profiles.ToArray())
+        foreach (var p in visible)
             list.Children.Add(UserRow(p, active == p.Id));
     }
 
@@ -57,7 +60,7 @@ internal sealed class ProfilesWindow : Flyout
     private Border BuiltInRow(string name, string id, bool isActive)
     {
         var left = Row(Text(name, 13.5, Ink));
-        var apply = Button(isActive ? "已应用" : "切换", () => app.ApplyProfile(id), isActive);
+        var apply = Button(isActive ? I18n.T("profiles.applied") : I18n.T("profiles.switch"), () => app.ApplyProfile(id), isActive);
         apply.Padding = new(10, 4, 10, 4);
         var row = Line(left, apply);
         return WrapCard(row, isActive);
@@ -67,12 +70,13 @@ internal sealed class ProfilesWindow : Flyout
     {
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(Text(p.Name, 13.5, Ink));
-        info.Children.Add(Text($"{p.UpdatedAtUtc.ToLocalTime():MM/dd HH:mm}  ·  {p.Fences.Count} 分区", 11.5, Muted));
+        info.Children.Add(Text($"{p.UpdatedAtUtc.ToLocalTime():MM/dd HH:mm}" + (p.Sidebar is null ? $"  ·  {I18n.F("profiles.fences_count", p.Fences.Count)}" : ""), 11.5, Muted));
 
         var actions = Row();
-        var apply = Button(isActive ? "当前" : "切换", () => app.ApplyProfile(p.Id), isActive);
+        var apply = Button(isActive ? I18n.T("profiles.current") : I18n.T("profiles.switch"), () => app.ApplyProfile(p.Id), isActive);
         apply.Padding = new(9, 4, 9, 4);
-        var update = Button("覆盖", () =>
+        apply.IsEnabled = p.Sidebar is null || !app.Document.Stage.LockPositions;
+        var update = Button(I18n.T("profiles.overwrite"), () =>
         {
             ProfileService.Overwrite(app.Document, p.Id);
             app.Apply();
@@ -82,16 +86,16 @@ internal sealed class ProfilesWindow : Flyout
         var more = Button("···", () => { });
         more.Padding = new(7, 4, 7, 4);
         var menu = new ContextMenu();
-        var rename = new MenuItem { Header = "重命名…" };
+        var rename = new MenuItem { Header = I18n.T("menu.rename_ellipsis") };
         rename.Click += (_, _) =>
         {
-            if (EditorDialog.NameOf("重命名存档", p.Name) is { } next && ProfileService.Rename(app.Document, p.Id, next))
+            if (EditorDialog.NameOf(I18n.T("profiles.rename_title"), p.Name) is { } next && ProfileService.Rename(app.Document, p.Id, next))
             {
                 app.Apply();
                 Reload();
             }
         };
-        var delete = new MenuItem { Header = "删除存档" };
+        var delete = new MenuItem { Header = I18n.T("profiles.delete") };
         delete.Click += (_, _) =>
         {
             if (ProfileService.Delete(app.Document, p.Id))

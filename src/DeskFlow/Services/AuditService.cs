@@ -69,11 +69,11 @@ internal static class AuditService
             var i = entry.Item;
             var (health, key) = Check(i);
             if (health == Health.Unknown)
-                findings.Add(new(entry, "暂不可验证", i.TargetPath.Length == 0 ? "无法读取目标" : i.TargetPath, false));
+                findings.Add(new(entry, I18n.T("audit.reason.unverifiable"), i.TargetPath.Length == 0 ? I18n.T("audit.detail.unreadable") : i.TargetPath, false));
             else if (health == Health.Missing)
-                findings.Add(new(entry, "目标缺失", i.TargetPath, i.FileIdentity != null));
+                findings.Add(new(entry, I18n.T("audit.reason.missing"), i.TargetPath, i.FileIdentity != null));
             else if (key != null && !kept.TryAdd(key, i.FilePath))
-                findings.Add(new(entry, "重复快捷方式", "保留 " + kept[key], i.FileIdentity != null, kept[key]));
+                findings.Add(new(entry, I18n.T("audit.reason.duplicate"), I18n.F("audit.detail.keep", kept[key]), i.FileIdentity != null, kept[key]));
         }
         return findings.OrderByDescending(f => f.CanRecycle).ThenBy(f => f.Reason).ToList();
     }

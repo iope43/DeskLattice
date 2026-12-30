@@ -17,6 +17,40 @@ using DeskFlow.UI;
 
 internal static class M5Checks
 {
+    private sealed class LyricTransport : System.Net.Http.HttpMessageHandler
+    {
+        internal int Calls;
+        internal int FirstStatus;
+        internal string Url = "";
+        internal string LastAuthHeader = "";
+        internal Func<System.Net.Http.HttpRequestMessage, System.Net.Http.HttpResponseMessage?>? CustomResponder;
+
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(
+            System.Net.Http.HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            Url = request.RequestUri!.AbsoluteUri;
+            LastAuthHeader = request.Headers.TryGetValues("Authorization", out var auth) ? string.Join(",", auth) : "";
+            if (Calls == 1 && FirstStatus != 0)
+                return Task.FromResult(new System.Net.Http.HttpResponseMessage((System.Net.HttpStatusCode)FirstStatus));
+            if (CustomResponder is not null && CustomResponder(request) is { } custom)
+                return Task.FromResult(custom);
+            return Task.FromResult(new System.Net.Http.HttpResponseMessage
+            {
+                Content = new System.Net.Http.StringContent("""
+                [
+                  {"trackName":"NoVoice","artistName":"Demo","duration":180,"instrumental":true,"syncedLyrics":null},
+                  {"trackName":"Test & #1","artistName":"Other","duration":180,"syncedLyrics":"[00:00]wrong artist"},
+                  {"trackName":"Test & #1","artistName":"Demo","duration":220,"syncedLyrics":"[00:00]wrong length"},
+                  {"trackName":"Test & #1","artistName":"Demo","duration":180,"syncedLyrics":"[00:00]alternate"},
+                  {"trackName":"Test & #1","artistName":"Demo","duration":181,"albumName":"Private","syncedLyrics":"[00:00]match"},
+                  {"trackName":"Test & #1","artistName":"Demo","duration":180,"albumName":"Private","syncedLyrics":null}
+                ]
+                """)
+            });
+        }
+    }
+
     internal static void RunAll(Action<bool, string> check)
     {
         RunM51WeatherChecksAsync(check).GetAwaiter().GetResult();
@@ -35,6 +69,18 @@ internal static class M5Checks
         {
             DateTime now = new(2026, 12, 29, 8, 0, 0, DateTimeKind.Utc);
 
+            var wifi = Windows.Devices.Geolocation.PositionSource.WiFi;
+            check(WeatherService.ResolveLocation(Windows.Devices.Geolocation.PositionSource.IPAddress,
+                35.68, 139.65, 100, TimeSpan.Zero) == null, "reject proxy exit even with claimed high accuracy");
+            check(WeatherService.ResolveLocation(wifi, 23.13, 113.26, 8000, TimeSpan.Zero) == null &&
+                WeatherService.ResolveLocation(wifi, 23.13, 113.26, 100, TimeSpan.FromHours(1)) == null,
+                "reject low accuracy and stale positions");
+            var precise = WeatherService.ResolveLocation(wifi, 23.1291, 113.2644, 100, TimeSpan.Zero);
+            check(precise is { Name: "广州", Latitude: 23.15, Longitude: 113.25 }, "weather grid excludes raw coordinates");
+            check(WeatherService.ResolveLocation(wifi, 22.584, 113.383, 100, TimeSpan.Zero)?.Name == "中山",
+                "offline index covers cities outside built-in defaults");
+            check(WeatherService.ResolveLocation(wifi, -30, -120, 100, TimeSpan.Zero)?.Name == "附近",
+                "unknown position never snaps to distant city");
             // 1. Reliable English -> Chinese mapping + unknown preserved + ambiguous namesake preserved
             check(WeatherService.NormalizeCityDisplayName("Guangzhou", 23.13, 113.26) == "广州",
                 "m5-1a Guangzhou maps reliably to 广州");
@@ -83,6 +129,18 @@ internal static class M5Checks
                       svc.Current.IsStale,
                     "m5-1a auto-locate failure with cache keeps 广州 marked stale with update time");
             }
+
+            var oldCache = Directory.CreateTempSubdirectory("DeskFlow.LegacyLocation.");
+            try
+            {
+                foreach (var file in temp.GetFiles("city_*.json")) file.CopyTo(Path.Combine(oldCache.FullName, file.Name));
+                File.Copy(Path.Combine(temp.FullName, "windows_last_city.json"), Path.Combine(oldCache.FullName, "auto_last_city.json"));
+                using var legacy = new WeatherService(oldCache.FullName, failingFetcher, () => now);
+                await legacy.ApplyConfigAsync(new WeatherConfig { AutoLocate = true, LastAutoCityName = "广州",
+                    LastAutoLatitude = 23.13, LastAutoLongitude = 113.26 });
+                check(legacy.Current is null && legacy.CurrentState == WeatherStateKind.Failed, "legacy IP city and disk cache ignored");
+            }
+            finally { oldCache.Delete(true); }
 
             // 4. Auto-locate failure WITHOUT cache -> transitions to Failed (never stuck in Loading!)
             var emptyCacheDir = Directory.CreateTempSubdirectory("DeskFlow.M5WeatherEmpty.");
@@ -417,12 +475,55 @@ internal static class M5Checks
             }
         }
         var layoutSubStage = stageSpecs.First(s => s.Title == "桌面布局").Children!;
+        static bool Clean(IReadOnlyList<UnifiedMenuItemSpec> rows) =>
+            rows.Count > 0 && !rows[0].IsSeparator && !rows[^1].IsSeparator &&
+            rows.Select((r,i) => r.IsSeparator ? !rows[i-1].IsSeparator :
+                r.HasChildren ? Clean(r.Children!) : r.OnClick != null).All(x => x);
+        var savedSidebar = doc.Stage.Sidebar;
+        var oldProfile = new LayoutProfile { Name = "旧存档" };
+        doc.Profiles.Add(oldProfile);
+        foreach (bool sidebar in new[] { true, false })
+        {
+            doc.Stage.Sidebar = sidebar;
+            doc.Stage.CenterPosition = new StagePosition(0.1,0.2);
+            doc.Stage.RightPosition = new StagePosition(0.7,0.3);
+            var saved = ProfileService.CaptureCurrent(doc, sidebar ? "侧边存档" : "三栏存档");
+            doc.Stage.CenterPosition = doc.Stage.RightPosition = null;
+            check(ProfileService.Apply(doc,saved.Id) && doc.Stage.CenterPosition == saved.CenterPosition &&
+                doc.Stage.RightPosition == saved.RightPosition && saved.Fences.Count == 0, $"restore own panel positions {sidebar}");
+            doc.Stage.LockPositions = true;
+            check(!ProfileService.Apply(doc,saved.Id), "locked layout rejects position changes from profiles");
+            doc.Stage.LockPositions = false;
+            check(!ProfileService.Apply(doc,oldProfile.Id) && !ProfileService.Overwrite(doc,oldProfile.Id) &&
+                !ProfileService.Apply(doc,ProfileService.BuiltInGalleryId), "cannot overwrite or apply classic profiles in stage");
+            int? opened = null;
+            var root = TrayHost.BuildTrayMenuSpecs(app, i => opened = i);
+            root.Single(s=>s.Title=="小组件").Children!.Single(s=>s.Title=="小组件设置…").OnClick!();
+            check(opened == 3 && Clean(root) && root.Single(s=>s.Title=="外观与配色").Children!.All(s=>s.Title!="天气城市…"),
+                "widgets open the correct page and all tray commands have targets");
+            var menu = root.First(s => s.Title == "桌面布局").Children!;
+            check(menu.Single(s => s.Title == "布局存档").Children!.Where(s => s.IsRadio).Single().Title == saved.Name,
+                "profile list only contains current layout");
+            check(menu.Any(s => s.Title == "左侧图标管理…") == !sidebar && menu.Any(s => s.Title == "常用应用管理…") &&
+                menu.Any(s => s.Title == (sidebar ? "右侧布局" : "三栏布局") && s.IsChecked == true), $"layout scoped tray sidebar={sidebar}");
+        }
+        doc.Stage.Sidebar = savedSidebar;
         var profilesSubStage = layoutSubStage.First(s => s.Title == "布局存档").Children!;
         check(!profilesSubStage.Any(s => s.Title.Contains("画廊留白")),
             "m5-3 classic templates hidden from Tray menu in ThreeColumnStage mode");
 
         doc.Settings.WorkspaceMode = WorkspaceMode.ClassicFences;
         var classicSpecs = TrayHost.BuildTrayMenuSpecs(app, _ => { });
+        foreach (var trayMenu in new[] { stageSpecs, classicSpecs })
+            check(trayMenu[0].Title == "查找" && trayMenu[1].Title == "收纳箱" && trayMenu[0].TrailingText == (app.ActiveKey ?? ""),
+                "tray keeps global find, shortcut and inbox");
+        var freeLayout = classicSpecs.Single(s => s.Title == "桌面布局");
+        check(freeLayout.TrailingText == "自由分区" && freeLayout.Children!.Single(s => s.IsRadio && s.IsChecked).Title == "自由分区",
+            "free layout menu and active label agree");
+        check(Clean(classicSpecs) && !classicSpecs.Any(s=>s.Title is "小组件" or "锁定面板位置") &&
+            ProfileService.Visible(doc).Single() == oldProfile, "classic excludes widgets, panel lock and both panel profile types");
+        check(!classicSpecs.First(s => s.Title == "桌面布局").Children!.Any(s => s.Title is "左侧图标管理…" or "常用应用管理…"),
+            "classic hides stage controls");
         var profilesSubClassic = classicSpecs.First(s => s.Title == "桌面布局").Children!
             .First(s => s.Title == "布局存档").Children!;
         check(profilesSubClassic.Any(s => s.Title.Contains("画廊留白")),
@@ -433,12 +534,47 @@ internal static class M5Checks
         doc.Settings.BoxOpacity = 0.35;
         doc.Settings.ThemeMode = DesktopThemeMode.WallpaperAuto;
         var sw = new SettingsWindow(app);
+        sw.SelectPage(3);
+        doc.Settings.WorkspaceMode = WorkspaceMode.ClassicFences;
+        sw.Refresh(doc.Settings);
+        check(sw.SelectedPageIndex == 1, "switching to classic dismisses obsolete widgets page");
+        doc.Settings.WorkspaceMode = WorkspaceMode.ThreeColumnStage;
+        sw.Refresh(doc.Settings);
+        sw.SelectPage(3);
+        check(sw.SelectedPageIndex == 3, "stage restores widgets page");
         for (int p = 0; p < 6; p++) sw.SelectPage(p);
         check(Math.Abs(doc.Settings.BoxOpacity - 0.35) < 0.001 &&
               doc.Settings.ThemeMode == DesktopThemeMode.WallpaperAuto &&
               !doc.Settings.HideNativeDesktopIcons,
             "m5-3 SettingsWindow hydration and switching all 6 pages causes zero unintended side effects");
+        doc.Settings.ThemeMode = DesktopThemeMode.WallpaperVivid;
+        sw.Refresh(doc.Settings);
         sw.Close();
+        check(doc.Settings.ThemeMode == DesktopThemeMode.WallpaperVivid, "closing settings keeps external tray theme changes");
+
+        var gameFence = doc.Fences.Single(f => f.Id == "game");
+        var primary = new ItemRecord { DisplayName = "Game" };
+        var tool = new ItemRecord { DisplayName = "Helper" };
+        doc.Items[primary.Id] = primary;
+        doc.Items[tool.Id] = tool;
+        var editor = new LayoutEditor(doc);
+        editor.Place(primary.Id, gameFence);
+        var pair = editor.Primary(primary.Id)!;
+        editor.Attach(pair, tool.Id);
+        var categoryPanel = new CollapsibleCategoryPanel(app);
+        SetPrivateField(categoryPanel, "doc", doc);
+        var headings = categoryPanel.BuildItemMenu(gameFence, primary.Id, pair, false).Items.OfType<MenuItem>().Select(i=>i.Header).ToArray();
+        check(headings.Count(h=>Equals(h,"解除配套")) == 1 && !headings.Contains("移入游戏底座"),
+            "paired game has one detach menu and no invalid dock action");
+        var childMenu = categoryPanel.BuildItemMenu(gameFence, tool.Id, pair, false);
+        check(childMenu.Items.OfType<MenuItem>().Any(i => Equals(i.Header, "另放图标到")) &&
+            !childMenu.Items.OfType<MenuItem>().Any(i => Equals(i.Header,"⚡ 联动启动")), "companion menu independent from primary");
+        pair.Mode = "suite";
+        var suiteMenu = categoryPanel.BuildItemMenu(gameFence,primary.Id,pair,false);
+        var move = suiteMenu.Items.OfType<MenuItem>().Single(i=>Equals(i.Header,"移至分类"));
+        ((MenuItem)move.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        check(!gameFence.OrderedBundleIds.Contains(pair.Id) && editor.Owner(pair)!=gameFence &&
+            pair.CompanionItemIds.Contains(tool.Id) && editor.Primary(primary.Id)==null, "moving suite preserves members without creating a standalone item");
     }
 
     // --- M5-4: Player Context Menu, Adaptive Width, Snap Guides, Scoped Undo ---
@@ -473,25 +609,39 @@ internal static class M5Checks
         player.UpdateAudio(new AudioVolumeSnapshot(true, 0.55f, false, 1));
         player.RenderSnapshot(snap);
 
+        MenuItem CheckedSource() => player.BuildContextMenuForTest().Items.OfType<MenuItem>()
+            .Single(i => Equals(i.Header, "音源")).Items.OfType<MenuItem>().Single(i => i.IsChecked);
+        check(Equals(CheckedSource().Header, "自动跟随"), "auto mode checks only auto, not playing session");
+        player.RenderSnapshot(snap with { PinnedSessionKey = "s2" });
+        check(Equals(CheckedSource().Header, "Spotify"), "pinned mode only checks pinned player");
+        player.RenderSnapshot(snap);
+
         // 1. Context menu structure: Row 1 has 3 vector buttons; Repeat is radio submenu 关闭/列表/单曲 (no mixed wording!)
         check(typeof(DeskFlow.App).Assembly.GetName().Name == "DeskLattice", "release uses DeskLattice app host");
         foreach (var id in new[] { "QQMusic.exe", "cloudmusic.exe", "KuGou", "KwMusic", "QishuiMusic", "MiguMusic" })
             check(MediaSessionService.IsDomesticMusic(id), "music client " + id);
         check(MediaSessionService.NormalizeTrack("QQMusic", "Sample - Test", "") == ("Sample", "Test") &&
-              MediaSessionService.NormalizeTrack("QQMusic", "A - B", "Known") == ("A - B", "Known"),
-              "split combined domestic metadata only when artist missing");
+              MediaSessionService.NormalizeTrack("QQMusic", "A - B", "Known") == ("A - B", "Known") &&
+              MediaSessionService.NormalizeTrack("KuGou", "稻香 - 周杰伦 - 酷狗音乐", "") == ("稻香", "周杰伦"),
+              "split combined domestic metadata and strip trailing player suffix only when artist missing");
+        check(OnlineLyrics.Normalize("米津玄師") == OnlineLyrics.Normalize("米津玄师") &&
+              OnlineLyrics.Normalize("周杰倫") == OnlineLyrics.Normalize("周杰伦"),
+              "Simplified/Traditional Chinese normalization aligns CJK artists across sources");
         var lrc = Lyrics.Parse("[offset:+100]\n[00:01.2][00:04.20]Sample\n[00:01.200]示例\n[00:02.05]Next\n[00:03.00]");
         check(lrc.Length == 4 && lrc[0] == new LyricLine(1100, "Sample", "示例") && lrc[3].Ms == 4100,
             "LRC grouped translations, multiple stamps and offset");
         check(Lyrics.Find(lrc, 1099) == -1 && Lyrics.Find(lrc, 1100) == 0 && Lyrics.Find(lrc, 3000) == 2 &&
               Lyrics.Find(lrc, 2050) == 1 && Lyrics.Find([], 0) == -1, "LRC seek backwards and gaps");
-        check(Lyrics.Merge(lrc, Lyrics.Parse("[00:02.000]下一项"))[1].Chinese == "下一项",
-            "separate timed translation merged with tolerance");
+        var mergedWithPlaceholder = Lyrics.Merge(lrc, Lyrics.Parse("[00:01.100]//\n[00:02.000]下一项"));
+        check(mergedWithPlaceholder[0].Chinese == "示例" && mergedWithPlaceholder[1].Chinese == "下一项",
+            "separate timed translation merged with tolerance while skipping // placeholders");
         var folder = Directory.CreateTempSubdirectory();
         try
         {
             File.WriteAllText(Path.Combine(folder.FullName, "Demo - Example.lrc"), "[00:04]Example");
             File.WriteAllText(Path.Combine(folder.FullName, "Demo - Example.zh.lrc"), "[00:04]示例");
+            check(Lyrics.LoadLibraries("Example", "Demo", Path.Combine(folder.FullName, "missing"), folder.FullName).Single().Chinese == "示例",
+                "extra library reads bilingual LRC without copying");
             check(Lyrics.Load("Example", "Demo", folder.FullName).Single().Chinese == "示例" &&
                 Lyrics.Load("Example", "Other", folder.FullName).Length == 0, "local bilingual lookup isolates artists");
         }
@@ -500,23 +650,421 @@ internal static class M5Checks
         cancel.Cancel();
         try { Lyrics.TranslateAsync(lrc, cancel.Token).GetAwaiter().GetResult(); throw new Exception("cancel expected"); }
         catch (OperationCanceledException) { check(true, "cancel translation on track switch"); }
+
+        foreach (var provider in Enum.GetValues<CloudProvider>())
+        {
+            var service = new CloudTranslation(provider, "test-key");
+            string body = "";
+            string reply = """{"1":"保存","0":"打开"}""";
+            var fake = new LyricTransport { CustomResponder = request =>
+            {
+                body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return new System.Net.Http.HttpResponseMessage
+                {
+                    Content = new System.Net.Http.StringContent(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = reply } } } }))
+                };
+            }};
+            using var http = new System.Net.Http.HttpClient(fake);
+            LyricLine[] sample = [new(5,"Open",""),new(10,"Close","关闭"),new(15,"Save",""),new(20,"Open","")];
+            LyricLine[] Run(LyricLine[] data, CancellationToken token = default) =>
+                Task.Run(() => service.TranslateAsync(data, token, http)).GetAwaiter().GetResult();
+            var output = Run(sample);
+            check(output.Select(x => x.Chinese).SequenceEqual(["打开","关闭","保存","打开"]) &&
+                  output.Select(x => x.Ms).SequenceEqual(sample.Select(x => x.Ms)), provider + " aligns by key and keeps imported text");
+            check(!body.Contains("Close") && !body.Contains("test-key") && fake.LastAuthHeader == "Bearer test-key" &&
+                  new Uri(fake.Url).Host == (provider == CloudProvider.DeepSeek ? "api.deepseek.com" : "dashscope.aliyuncs.com"), provider + " scoped credentials and missing text only");
+            Run(sample);
+            Run([new(0, "打开", "")]);
+            check(fake.Calls == 1, provider + " reuses session translations and skips Chinese");
+            try { Run(sample, cancel.Token); throw new Exception("cancel expected"); }
+            catch (OperationCanceledException) { check(true, provider + " respects cancellation"); }
+            reply = "{}";
+            try { Run([new(1,"Edit","")]); throw new Exception("missing keys"); }
+            catch (JsonException) { check(true, provider + " rejects missing keys"); }
+        }
+
+        // Supported players: Spotify + 6 domestic players; browsers & video players excluded
+        foreach (var (appId, disp) in new[]
+        {
+            ("Spotify.exe", "Spotify"), ("cloudmusic.exe", "网易云音乐"), ("qqmusic.exe", "QQ 音乐"),
+            ("kugou.exe", "酷狗音乐"), ("kwmusic.exe", "酷我音乐"), ("sodamusic.exe", "汽水音乐"), ("migumusic.exe", "咪咕音乐")
+        })
+        {
+            check(OnlineLyrics.IsSupportedPlayer(snap with { SourceAppId = appId, SourceDisplayName = disp }),
+                $"lyrics supported for {disp}");
+        }
+        var browserSnap = snap with { SourceAppId = "msedge.exe", SourceDisplayName = "Microsoft Edge" };
+        using var browserPlayer = new MediaPlayerWidget(startTimer: false);
+        browserPlayer.RenderSnapshot(browserSnap);
+        var lrclibOnly = new LyricSearchOptions(UseLrclib: true, UseDomesticSources: false, CacheDir: null, WriteCache: false);
+        var handler = new LyricTransport();
+        using var client = new System.Net.Http.HttpClient(handler);
+        check(!OnlineLyrics.IsSupportedPlayer(browserSnap) &&
+              !OnlineLyrics.SearchAsync(browserSnap, default, lrclibOnly, client).GetAwaiter().GetResult().HasLyrics &&
+              handler.Calls == 0 &&
+              !browserPlayer.BuildContextMenuForTest().Items.OfType<MenuItem>().Any(i => Equals(i.Header, "歌词")),
+            "browser source has no lyric menu or network lookup");
+
+        // Domestic music player exposes compact 8-item lyric menu with grouped submenus (NOT Spotify liked tracks)
+        var domesticMenu = player.BuildContextMenuForTest().Items.OfType<MenuItem>().ToArray();
+        var domesticLyricsMenu = domesticMenu.FirstOrDefault(i => Equals(i.Header, "歌词"));
+        var domesticTopItems = domesticLyricsMenu?.Items.OfType<MenuItem>().ToArray() ?? [];
+        var sourceSub = domesticTopItems.FirstOrDefault(i => Equals(i.Header, "歌词来源"));
+        var timingSub = domesticTopItems.FirstOrDefault(i => Equals(i.Header, "时间同步"));
+        check(domesticLyricsMenu is not null && !domesticMenu.Any(i => Equals(i.Header, "打开已点赞歌曲")) &&
+              domesticTopItems.Length == 8 &&
+              domesticTopItems.Any(i => Equals(i.Header, "重新匹配")) &&
+              domesticTopItems.Any(i => Equals(i.Header, "搜索歌词…")) &&
+              sourceSub is not null && sourceSub.Items.OfType<MenuItem>().Any(i => Equals(i.Header, "在线词源管理…")) &&
+              timingSub is not null && timingSub.Items.OfType<MenuItem>().Any(i => Equals(i.Header, "仅精确同步")),
+            "domestic music source exposes compact 8-item lyric menu with rematch, sources, and strict-sync submenus");
+
+        // LRCLIB ranking, filtering, retry, rate limit, and version preservation
         using var spotify = new MediaPlayerWidget(startTimer: false);
+        var query = snap with { SourceDisplayName = "Spotify", SourceAppId = "Spotify.exe", Title = "Test & #1",
+            Artist = "Demo", AlbumTitle = "Private", EndTime = TimeSpan.FromSeconds(180) };
+        var qqHandler = new LyricTransport { CustomResponder = request =>
+        {
+            if (request.RequestUri!.Host != "u.y.qq.com") return null;
+            var json = Uri.UnescapeDataString(request.RequestUri.Query).Contains("DoSearchForQQMusicDesktop")
+                ? """{"req":{"code":0,"data":{"body":{"song":{"list":[{"id":42,"name":"Trial","interval":180,"singer":[{"name":"Demo"}]}]}}}}}"""
+                : """{"req":{"code":0,"data":{"songID":42,"lyric":"[00:01]Sample","trans":"[00:01]示例"}}}""";
+            return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent(json) };
+        }};
+        using var qqClient = new System.Net.Http.HttpClient(qqHandler);
+        var qqOptions = lrclibOnly with { UseQq = true, FirstSource = "qq", BypassCache = true };
+        var trial = query with { Title = "Trial" };
+        var qqMatch = OnlineLyrics.SearchAsync(trial, default, qqOptions, qqClient).GetAwaiter().GetResult();
+        check(qqMatch.Source == "QQ 音乐" && qqMatch.Lines.Single().Chinese == "示例" && qqHandler.Calls == 2,
+            "preferred QQ merges timed translation before other enabled sources");
+        check(!OnlineLyrics.SearchAsync(trial with { Artist = "Other" }, default, qqOptions with { UseLrclib = false }, qqClient)
+            .GetAwaiter().GetResult().HasLyrics && qqHandler.Calls == 3, "QQ rejects wrong artist before fetching text");
+        check(OnlineLyrics.SearchAsync(query, default, qqOptions, qqClient).GetAwaiter().GetResult().Source == "LRCLIB",
+            "QQ miss continues to LRCLIB");
+        var lrclibMatch = OnlineLyrics.SearchAsync(query, default, lrclibOnly, client).GetAwaiter().GetResult();
+        check(lrclibMatch.Lines.Single().Text == "match" && lrclibMatch.Source == "LRCLIB" && lrclibMatch.DurationMs == 181000
+            && handler.Url.Contains("Test%20%26%20%231") && !handler.Url.Contains("Private"),
+            "LRCLIB ranks timed album match, captures duration, and keeps album local");
+        check(!OnlineLyrics.SearchAsync(query with { Artist = "Different" }, default, lrclibOnly, client).GetAwaiter().GetResult().HasLyrics
+            && !OnlineLyrics.SearchAsync(query with { Title = "Other" }, default, lrclibOnly, client).GetAwaiter().GetResult().HasLyrics
+            && !OnlineLyrics.SearchAsync(query with { EndTime = TimeSpan.FromSeconds(90) }, default, lrclibOnly, client).GetAwaiter().GetResult().HasLyrics,
+            "LRCLIB rejects unrelated artists, titles and durations");
+        int beforeCancel = handler.Calls;
+        try { OnlineLyrics.SearchAsync(query, cancel.Token, lrclibOnly, client).GetAwaiter().GetResult(); throw new Exception("cancel expected"); }
+        catch (OperationCanceledException) { check(handler.Calls == beforeCancel, "cancelled lyric lookup sends no request"); }
+        var instrumentalRes = OnlineLyrics.SearchAsync(query with { Title = "NoVoice" }, default, lrclibOnly, client).GetAwaiter().GetResult();
+        check(!instrumentalRes.HasLyrics && instrumentalRes.MissingReason == "词源标记为纯音乐",
+            "LRCLIB distinguishes instrumental record");
+        handler.Calls = 0;
+        handler.FirstStatus = 503;
+        check(OnlineLyrics.SearchAsync(query, default, lrclibOnly, client).GetAwaiter().GetResult().Lines.Single().Text == "match"
+            && handler.Calls == 2, "LRCLIB transient 503 recovers on second attempt");
+        handler.Calls = 0;
+        handler.FirstStatus = 429;
+        try { OnlineLyrics.SearchAsync(query, default, lrclibOnly, client).GetAwaiter().GetResult(); throw new Exception("rate limit expected"); }
+        catch (System.Net.Http.HttpRequestException) { check(handler.Calls == 1, "LRCLIB respects 429 rate limit"); }
+        handler.Calls = 0;
+        handler.FirstStatus = 0;
+        check(OnlineLyrics.SearchAsync(query with { Title = "Test & #1 (feat. Guest)" }, default, lrclibOnly, client)
+            .GetAwaiter().GetResult().Lines.Single().Text == "match", "LRCLIB accepts guest credit with matching duration");
+        check(!OnlineLyrics.SearchAsync(query with { Title = "Test & #1 (Live)" }, default, lrclibOnly, client)
+            .GetAwaiter().GetResult().HasLyrics && handler.Url.Contains("?q="), "LRCLIB fallback preserves live version");
+
+        // Multi-source domestic bilingual matching (NetEase tlyric + Spotify bilingual enrichment + Kugou fallback + custom authorized provider)
+        var multiHandler = new LyricTransport();
+        using var multiClient = new System.Net.Http.HttpClient(multiHandler);
+        string kugouB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("[00:01.00]还记得你说家是唯一的城堡\n[00:05.00]随着稻香河流继续奔跑"));
+        multiHandler.CustomResponder = req =>
+        {
+            string u = req.RequestUri!.AbsoluteUri;
+            if (u.Contains("music.163.com/api/search/get/web"))
+            {
+                if (u.Contains("Lemon"))
+                    return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("""
+                        {"result":{"songs":[
+                          {"id":999,"name":"Lemon（钢琴改编版）","duration":88000,"artists":[{"name":"米津玄師"}],"album":{"name":"Cover"}},
+                          {"id":536622304,"name":"Lemon","duration":256000,"artists":[{"name":"米津玄師"}],"album":{"name":"Lemon"}}
+                        ]}}
+                        """) };
+                if (u.Contains("Galveston"))
+                    return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("""
+                        {"result":{"songs":[{"id":22580927,"name":"Galveston","duration":162000,"artists":[{"name":"Glen Campbell"}],"album":{"name":"Galveston"}}]}}
+                        """) };
+                return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("""{"result":{"songs":[]}}""") };
+            }
+            if (u.Contains("music.163.com/api/song/lyric?id=536622304"))
+                return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("""
+                    {"lrc":{"lyric":"[00:01.00]夢ならばどれほどよかったでしょう\n[00:06.00]未だにあなたのことを夢にみる"},
+                     "tlyric":{"lyric":"[00:01.00]如果这是一场梦该有多好\n[00:06.00]至今仍会梦见你的身影"}}
+                    """) };
+            if (u.Contains("music.163.com/api/song/lyric?id=22580927"))
+                return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("""
+                    {"lrc":{"lyric":"[00:02.00]Galveston, oh Galveston\n[00:06.00]I still hear your sea winds blowing"},
+                     "tlyric":{"lyric":"[00:02.00]加尔维斯顿，哦加尔维斯顿\n[00:06.00]我仍听见你的海风吹拂"}}
+                    """) };
+            if (u.Contains("lrclib.net/api/search"))
+            {
+                if (u.Contains("Galveston"))
+                    return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("""
+                        [{"trackName":"Galveston","artistName":"Glen Campbell","albumName":"Galveston","duration":160,"syncedLyrics":"[00:02.00]Galveston, oh Galveston\n[00:06.00]I still hear your sea winds blowing"}]
+                        """) };
+                return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("[]") };
+            }
+            if (u.Contains("lyrics.kugou.com/search"))
+                return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("""
+                    {"candidates":[
+                      {"id":"111","accesskey":"short","song":"稻香","singer":"周杰伦","duration":25000,"score":60,"product_from":"第三方歌词"},
+                      {"id":"769845830","accesskey":"full","song":"稻香","singer":"周杰伦","duration":223503,"score":50,"product_from":"官方推荐歌词"}
+                    ]}
+                    """) };
+            if (u.Contains("lyrics.kugou.com/download") && u.Contains("id=769845830"))
+                return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent($$"""{"content":"{{kugouB64}}"}""") };
+            if (u.Contains("lyrics.example.test/api"))
+                return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("""
+                    {"syncedLyrics":"[00:01.00]Custom Line","translatedLyrics":"[00:01.00]自定义译词","duration":195}
+                    """) };
+            return new System.Net.Http.HttpResponseMessage { Content = new System.Net.Http.StringContent("[]") };
+        };
+
+        var domesticAndLrclib = new LyricSearchOptions(UseLrclib: true, UseDomesticSources: true, CacheDir: null, WriteCache: false);
+        var neteaseSong = snap with { SourceAppId = "cloudmusic.exe", SourceDisplayName = "网易云音乐", Title = "Lemon", Artist = "米津玄师", AlbumTitle = "", EndTime = TimeSpan.Zero };
+        var neteaseHit = OnlineLyrics.SearchAsync(neteaseSong, default, domesticAndLrclib, multiClient).GetAwaiter().GetResult();
+        check(neteaseHit.HasLyrics && neteaseHit.Source == "网易云音乐" && neteaseHit.DurationMs == 256000 &&
+              neteaseHit.Lines[0].Text.Contains("夢ならば") && neteaseHit.Lines[0].Chinese == "如果这是一场梦该有多好",
+            "NetEase source matches Simplified/Traditional artist, skips piano cover, and merges official tlyric");
+
+        var spotifyEn = query with { Title = "Galveston", Artist = "Glen Campbell", AlbumTitle = "Galveston", EndTime = TimeSpan.FromSeconds(160) };
+        var enrichedHit = OnlineLyrics.SearchAsync(spotifyEn, default, domesticAndLrclib, multiClient).GetAwaiter().GetResult();
+        check(enrichedHit.HasLyrics && enrichedHit.HasChinese && enrichedHit.Source == "LRCLIB+译词" &&
+              enrichedHit.Lines[0].Chinese == "加尔维斯顿，哦加尔维斯顿",
+            "Spotify foreign LRCLIB result is enriched with bilingual Chinese translation when domestic source is enabled");
+
+        var qqSongNoTimeline = snap with { SourceAppId = "qqmusic.exe", SourceDisplayName = "QQ 音乐", Title = "稻香", Artist = "周杰伦", AlbumTitle = "", EndTime = TimeSpan.Zero };
+        var kugouHit = OnlineLyrics.SearchAsync(qqSongNoTimeline, default, domesticAndLrclib, multiClient).GetAwaiter().GetResult();
+        check(kugouHit.HasLyrics && kugouHit.Source == "酷狗音乐" && kugouHit.DurationMs == 223503 &&
+              kugouHit.Lines[0].Text.Contains("唯一的城堡"),
+            "Kugou fallback picks full-length official lyric over 25s clip when player reports no duration");
+
+        // User-authorized custom provider validation & auth header dispatch
+        check(!OnlineLyrics.IsValidCustomProvider(new CustomLyricsProviderConfig(true, "Bad", "http://remote.example.com/api?q={title}")) &&
+              OnlineLyrics.IsValidCustomProvider(new CustomLyricsProviderConfig(true, "Local", "http://127.0.0.1:8080/api?q={title}")) &&
+              !OnlineLyrics.IsValidCustomProvider(new CustomLyricsProviderConfig(true, "CRLF", "https://lyrics.example.test/api", "Authorization", "Bearer bad\r\nX-Inject: 1")),
+            "custom provider rejects insecure remote HTTP and header CRLF injection while allowing HTTPS and localhost");
+        var customCfg = new CustomLyricsProviderConfig(true, "企业词库", "https://lyrics.example.test/api?t={title}&a={artist}", "Authorization", "Bearer secret-token");
+        var customHit = OnlineLyrics.SearchAsync(qqSongNoTimeline, default,
+            new LyricSearchOptions(false, false, CustomProvider: customCfg, CacheDir: null, WriteCache: false), multiClient).GetAwaiter().GetResult();
+        check(customHit.HasLyrics && customHit.Source == "企业词库" && customHit.Lines[0].Chinese == "自定义译词" &&
+              multiHandler.LastAuthHeader == "Bearer secret-token",
+            "authorized custom provider sends Authorization header and parses bilingual lyrics");
+
+        // Persistent disk cache + negative cache + manual rematch bypass
+        var tempCache = Directory.CreateTempSubdirectory("DeskLattice.LyricCache.");
+        try
+        {
+            OnlineLyrics.ClearCache(tempCache.FullName);
+            multiHandler.Calls = 0;
+            var cachedOpts = new LyricSearchOptions(UseLrclib: true, UseDomesticSources: true, CacheDir: tempCache.FullName, BypassCache: false, WriteCache: true);
+            var first = OnlineLyrics.SearchAsync(neteaseSong, default, cachedOpts, multiClient).GetAwaiter().GetResult();
+            int callsAfterFirst = multiHandler.Calls;
+            var second = OnlineLyrics.SearchAsync(neteaseSong, default, cachedOpts, multiClient).GetAwaiter().GetResult();
+            check(first.HasLyrics && !first.FromCache && second.HasLyrics && second.FromCache && multiHandler.Calls == callsAfterFirst,
+                "positive lyric match hits cache with zero extra network calls");
+
+            // Negative cache prevents repeated failed queries until manual rematch
+            var missingSong = snap with { SourceAppId = "qqmusic.exe", SourceDisplayName = "QQ 音乐", Title = "不存在的歌名XYZ", Artist = "未知测试歌手", EndTime = TimeSpan.Zero };
+            var miss1 = OnlineLyrics.SearchAsync(missingSong, default, new LyricSearchOptions(true, false, CacheDir: tempCache.FullName), multiClient).GetAwaiter().GetResult();
+            int callsAfterMiss = multiHandler.Calls;
+            var miss2 = OnlineLyrics.SearchAsync(missingSong, default, new LyricSearchOptions(true, false, CacheDir: tempCache.FullName), multiClient).GetAwaiter().GetResult();
+            check(!miss1.HasLyrics && !miss1.FromCache && !miss2.HasLyrics && miss2.FromCache && multiHandler.Calls == callsAfterMiss,
+                "deterministic miss hits negative cache to avoid repeated failing queries");
+
+            // Manual rematch bypasses & refreshes cache
+            int callsBeforeRematch = multiHandler.Calls;
+            var rematched = OnlineLyrics.SearchAsync(neteaseSong, default, cachedOpts with { BypassCache = true }, multiClient).GetAwaiter().GetResult();
+            check(rematched.HasLyrics && !rematched.FromCache && multiHandler.Calls > callsBeforeRematch,
+                "manual rematch bypasses cache and fetches fresh lyrics");
+            OnlineLyrics.ClearCache(tempCache.FullName);
+        }
+        finally { tempCache.Delete(true); }
+
         spotify.RenderSnapshot(snap with { SourceDisplayName = "Spotify", SourceAppId = "Spotify.exe" });
         var options = spotify.BuildContextMenuForTest().Items.OfType<MenuItem>().ToArray();
         check(options.Any(i => Equals(i.Header, "打开已点赞歌曲")) && options.Any(i => Equals(i.Header, "歌词")),
             "Spotify exposes liked tracks link and lyric controls");
         using (var timed = new MediaPlayerWidget(startTimer: false))
         {
-            var timeline = snap with { PlaybackState = MediaPlaybackState.Paused, Position = TimeSpan.FromSeconds(1.5) };
+            timed.Width = 340;
+            timed.Height = 148;
+            var timeline = query with { PlaybackState = MediaPlaybackState.Paused, Position = TimeSpan.FromSeconds(1.5) };
             timed.RenderSnapshot(timeline);
+            timed.Measure(new Size(340, 148));
+            timed.Arrange(new Rect(0, 0, 340, 148));
+            timed.UpdateLayout();
             SetPrivateField(timed, "lyrics", lrc);
             timed.UpdateProgressVisual(DateTime.UtcNow);
             string Label(string field) => ((TextBlock)typeof(MediaPlayerWidget).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(timed)!).Text;
+            object? GetField(string field) => typeof(MediaPlayerWidget).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(timed);
             check(Label("titleText") == "Sample" && Label("artistText") == "示例", "player shows current original plus translation");
+            check(!timed.IsTitleMarqueeActive && !timed.IsTitleHostUnbounded, "short lyric line stays stationary without marquee");
             timed.RenderSnapshot(timeline with { Position = TimeSpan.FromSeconds(2.2) });
             check(Label("titleText") == "Next", "player resyncs lyric after seeking");
-            timed.RenderSnapshot(timeline with { Title = "Other" });
-            check(Label("titleText") == "Other" && Label("artistText") != "示例", "new track clears previous lyrics");
+
+            // Long lyric + long Chinese translation auto-scroll, same-line preservation, pause/resume, and cleanup
+            var longLyrics = new[]
+            {
+                new LyricLine(1000, "This is a deliberately very long Spotify lyric line that exceeds the compact card width cleanly",
+                    "这是一句特意构造的超长中文翻译歌词用于验证超出播放器卡片宽度时的自动横向滚动行为"),
+                new LyricLine(4200, "Short line", "短译文"),
+                new LyricLine(12000, "Another long lyric line with a generous window before the end of the track to verify pacing", "")
+            };
+            var playingSnap = query with { PlaybackState = MediaPlaybackState.Playing, Position = TimeSpan.FromSeconds(1.2) };
+            timed.RenderSnapshot(playingSnap);
+            SetPrivateField(timed, "lyrics", longLyrics);
+            SetPrivateField(timed, "displayedIndex", -2);
+            timed.UpdateProgressVisual(DateTime.UtcNow);
+            timed.UpdateLayout();
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                check(timed.IsTitleMarqueeActive && timed.IsTitleHostUnbounded && timed.IsArtistMarqueeActive,
+                    "long Spotify lyric and long translation auto-scroll with unbounded host width");
+                var clockBefore = GetField("titleMarqueeClock");
+                timed.RenderSnapshot(playingSnap with { Position = TimeSpan.FromSeconds(1.8) });
+                check(ReferenceEquals(clockBefore, GetField("titleMarqueeClock")),
+                    "same-line media snapshot update preserves active lyric marquee clock without restarting");
+                timed.RenderSnapshot(playingSnap with { PlaybackState = MediaPlaybackState.Paused, Position = TimeSpan.FromSeconds(2.0) });
+                check(timed.IsTitleMarqueePaused, "pausing playback pauses lyric marquee");
+                timed.RenderSnapshot(playingSnap with { PlaybackState = MediaPlaybackState.Playing, Position = TimeSpan.FromSeconds(2.0) });
+                check(!timed.IsTitleMarqueePaused, "resuming playback resumes lyric marquee");
+            }
+            var fastTiming = MediaPlayerWidget.ComputeLyricScrollTimings(180, 2200);
+            var slowTiming = MediaPlayerWidget.ComputeLyricScrollTimings(180, 9000);
+            check(fastTiming.ScrollMs < slowTiming.ScrollMs,
+                $"lyric scroll speed adapts to next-line duration (fast={fastTiming.ScrollMs:0}ms < slow={slowTiming.ScrollMs:0}ms)");
+            timed.RenderSnapshot(playingSnap with { Position = TimeSpan.FromSeconds(4.5) });
+            check(Label("titleText") == "Short line" && !timed.IsTitleMarqueeActive && !timed.IsArtistMarqueeActive,
+                "advancing to short lyric line stops marquee cleanly");
+            timed.RenderSnapshot(playingSnap with { Title = "Other" });
+            check(Label("titleText") == "Other" && Label("artistText") != "短译文" && !timed.IsTitleMarqueeActive,
+                "new track clears previous lyrics and marquee");
+        }
+
+        // Domestic player without SMTC timeline: local clock fallback, pause/resume, long-lyric marquee, strict-sync toggle, and SMTC takeover
+        using (var domestic = new MediaPlayerWidget(startTimer: false))
+        {
+            domestic.Width = 340;
+            domestic.Height = 148;
+            domestic.SetStrictSyncForTest(false);
+            var noTimeline = snap with
+            {
+                SourceAppId = "cloudmusic.exe",
+                SourceDisplayName = "网易云音乐",
+                ActiveSessionKey = "local:cloudmusic",
+                Title = "Lemon",
+                Artist = "米津玄师",
+                AlbumTitle = "",
+                PlaybackState = MediaPlaybackState.Playing,
+                StartTime = TimeSpan.Zero,
+                EndTime = TimeSpan.Zero,
+                Position = TimeSpan.Zero,
+                Capabilities = MediaPlaybackCapabilities.ReadOnly
+            };
+            domestic.RenderSnapshot(noTimeline);
+            domestic.Measure(new Size(340, 148));
+            domestic.Arrange(new Rect(0, 0, 340, 148));
+            domestic.UpdateLayout();
+            var domesticLyrics = new[]
+            {
+                new LyricLine(1000, "夢ならばどれほどよかったでしょう — This is a long domestic lyric line to verify auto-scroll",
+                    "如果这是一场梦该有多好，超出卡片宽度时同样会自动横向滚动并跟随暂停继续"),
+                new LyricLine(5000, "未だにあなたのことを夢にみる", "至今仍会梦见你的身影")
+            };
+            SetPrivateField(domestic, "lyrics", domesticLyrics);
+            var t0 = DateTime.UtcNow.AddMinutes(-5);
+            domestic.ApplyLocalClockStateForTest(TimeSpan.Zero, t0, TimeSpan.FromSeconds(256));
+            domestic.UpdateLayout();
+            domestic.UpdateProgressVisual(t0.AddSeconds(1.5));
+            domestic.UpdateLayout();
+            string DomLabel(string field) => ((TextBlock)typeof(MediaPlayerWidget).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(domestic)!).Text;
+            check(domestic.IsUsingEstimatedTimeline &&
+                  DomLabel("titleText").StartsWith("夢ならば") &&
+                  DomLabel("artistText").StartsWith("如果这是一场梦"),
+                "domestic player without SMTC timeline syncs bilingual lyrics via local clock estimation");
+            if (SystemParameters.ClientAreaAnimation)
+                check(domestic.IsTitleMarqueeActive && domestic.IsArtistMarqueeActive,
+                    "domestic player preserves long-lyric and translation auto-scroll");
+
+            // Pause freezes local clock & marquee; advancing time while paused does not advance to next line
+            domestic.ApplyLocalClockStateForTest(TimeSpan.FromSeconds(1.5), null, TimeSpan.FromSeconds(256));
+            domestic.RenderSnapshot(noTimeline with { PlaybackState = MediaPlaybackState.Paused });
+            domestic.UpdateProgressVisual(t0.AddSeconds(20));
+            check(DomLabel("titleText").StartsWith("夢ならば") &&
+                  (!SystemParameters.ClientAreaAnimation || domestic.IsTitleMarqueePaused),
+                "pausing domestic player freezes estimated clock and lyric marquee");
+
+            // Resume advances smoothly to next line
+            domestic.RenderSnapshot(noTimeline with { PlaybackState = MediaPlaybackState.Playing });
+            domestic.ApplyLocalClockStateForTest(TimeSpan.FromSeconds(1.5), t0.AddSeconds(20), TimeSpan.FromSeconds(256));
+            domestic.UpdateProgressVisual(t0.AddSeconds(24));
+            check(DomLabel("titleText") == "未だにあなたのことを夢にみる" && DomLabel("artistText") == "至今仍会梦见你的身影",
+                "resuming domestic player continues estimated clock cleanly without jumping paused gap");
+
+            // Strict-sync toggle immediately disables estimation and restores song header
+            domestic.SetStrictSyncForTest(true);
+            check(!domestic.IsUsingEstimatedTimeline && DomLabel("titleText") == "Lemon" && DomLabel("artistText") == "米津玄师",
+                "enabling strict-sync toggle disables local estimation and restores track header");
+
+            // SMTC timeline takes priority immediately when reported even in strict-sync mode
+            domestic.RenderSnapshot(noTimeline with
+            {
+                EndTime = TimeSpan.FromSeconds(256),
+                Position = TimeSpan.FromSeconds(5.5),
+                LastUpdatedUtc = t0.AddSeconds(30)
+            });
+            domestic.UpdateProgressVisual(t0.AddSeconds(30));
+            check(!domestic.IsUsingEstimatedTimeline && DomLabel("titleText") == "未だにあなたのことを夢にみる",
+                "real SMTC timeline takes priority over local clock and works in strict-sync mode");
+        }
+
+        // Browser recognition, title cleanup, multi-source selection, and read-only command isolation
+        check(MediaSessionService.IsBrowser("MSEdge") && MediaSessionService.IsBrowser("chrome.exe") &&
+              MediaSessionService.IsBrowser("308046B0AF4A39CB") && MediaSessionService.FriendlySourceName("308046B0AF4A39CB") == "Firefox" &&
+              MediaSessionService.FriendlySourceName("brave.exe") == "Brave" &&
+              !MediaSessionService.IsBrowser("Spotify.exe") && !MediaSessionService.IsBrowser("cloudmusic.exe"),
+            "browser source names and Firefox AUMID are recognized accurately");
+        check(WindowsLocalMediaProbe.CleanBrowserWindowTitle("周杰伦 晴天 - 哔哩哔哩 和另外 26 个页面 - 个人 - Microsoft\u200B Edge") == "周杰伦 晴天 - 哔哩哔哩" &&
+              WindowsLocalMediaProbe.CleanBrowserWindowTitle("Lo-fi Beats - YouTube - Google Chrome") == "Lo-fi Beats - YouTube" &&
+              WindowsLocalMediaProbe.CleanBrowserWindowTitle("Podcast — Mozilla Firefox") == "Podcast",
+            "browser window title cleaner removes browser, profile, and multi-tab suffixes");
+
+        var spotifyPaused = new MediaSessionService.SessionCandidate("gsmtc:Spotify.exe", "Spotify.exe", "Spotify", MediaPlaybackState.Paused, true, true);
+        var neteaseLocalPlaying = new MediaSessionService.SessionCandidate("local:cloudmusic", "cloudmusic.exe", "网易云音乐", MediaPlaybackState.Playing, false, false);
+        var edgePlaying = new MediaSessionService.SessionCandidate("gsmtc:MSEdge", "MSEdge", "Microsoft Edge", MediaPlaybackState.Playing, true, false);
+        var spotifyPlaying = spotifyPaused with { State = MediaPlaybackState.Playing };
+        var neteasePaused = neteaseLocalPlaying with { State = MediaPlaybackState.Paused };
+        var neteaseGsmtcPlaying = new MediaSessionService.SessionCandidate("gsmtc:cloudmusic.exe", "cloudmusic.exe", "网易云音乐", MediaPlaybackState.Playing, true, false);
+
+        string? pin = null;
+        check(MediaSessionService.SelectTargetSession([spotifyPaused, neteaseLocalPlaying], ref pin, "gsmtc:Spotify.exe") == 1,
+            "auto mode switches from paused Spotify to playing local NetEase fallback");
+        check(MediaSessionService.SelectTargetSession([spotifyPaused, edgePlaying], ref pin, "gsmtc:Spotify.exe") == 1,
+            "auto mode switches from paused Spotify to playing Edge browser session");
+        check(MediaSessionService.SelectTargetSession([spotifyPlaying, neteasePaused], ref pin, "local:cloudmusic") == 0,
+            "auto mode switches back to Spotify when NetEase pauses and Spotify resumes");
+        pin = "local:cloudmusic";
+        check(MediaSessionService.SelectTargetSession([spotifyPlaying, neteasePaused], ref pin, "local:cloudmusic", "网易云音乐") == 1 && pin == "local:cloudmusic",
+            "manual pin keeps NetEase selected even while Spotify is playing");
+        check(MediaSessionService.SelectTargetSession([spotifyPaused, neteaseGsmtcPlaying], ref pin, "local:cloudmusic", "网易云音乐") == 1 && pin == "gsmtc:cloudmusic.exe",
+            "pinned local NetEase smoothly upgrades to GSMTC key when SMTC is enabled");
+
+        using (var readOnlySvc = new MediaSessionService(new ReadOnlySessionBackend()))
+        {
+            readOnlySvc.StartAsync().GetAwaiter().GetResult();
+            var s1 = readOnlySvc.TogglePlayPauseAsync().GetAwaiter().GetResult();
+            var s2 = readOnlySvc.SkipNextAsync().GetAwaiter().GetResult();
+            var s3 = readOnlySvc.SkipPreviousAsync().GetAwaiter().GetResult();
+            check(s1 == MediaCommandStatus.Rejected && s2 == MediaCommandStatus.Rejected && s3 == MediaCommandStatus.Rejected &&
+                  ReadOnlySessionBackend.CommandInvocations == 0,
+                "read-only local fallback rejects transport commands without forwarding to any backend");
         }
         var ctx = player.BuildContextMenuForTest();
         check(ctx.Items[0] is MenuItem { Header: UniformGrid ug } && ug.Children.Count == 3,
@@ -1008,6 +1556,33 @@ internal static class M5Checks
             px[i] = c.B; px[i + 1] = c.G; px[i + 2] = c.R; px[i + 3] = 255;
         }
         return new DecodedWallpaperImage(new WallpaperDecodeKey(WallpaperSourceKind.ImageFile, "hsplit", 1, 1, left, right), w, h, w, h, px, left);
+    }
+
+    private sealed class ReadOnlySessionBackend : IMediaSessionBackend
+    {
+        internal static int CommandInvocations;
+        public event Action<RawMediaMetadata?>? SessionUpdated;
+        public Task<bool> InitializeAsync(CancellationToken ct)
+        {
+            CommandInvocations = 0;
+            SessionUpdated?.Invoke(new RawMediaMetadata(
+                "cloudmusic.exe", "Curly Wurly", "Thomas Greenberg", "",
+                MediaPlaybackState.Playing, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero,
+                DateTime.UtcNow, null, HasActiveSession: true, SessionGeneration: 1,
+                ActiveSessionKey: "local:cloudmusic", Capabilities: MediaPlaybackCapabilities.ReadOnly));
+            return Task.FromResult(true);
+        }
+        public Task<MediaCommandStatus> TryPlayAsync(long g, CancellationToken ct) { CommandInvocations++; return Task.FromResult(MediaCommandStatus.Succeeded); }
+        public Task<MediaCommandStatus> TryPauseAsync(long g, CancellationToken ct) { CommandInvocations++; return Task.FromResult(MediaCommandStatus.Succeeded); }
+        public Task<MediaCommandStatus> TryTogglePlayPauseAsync(long g, CancellationToken ct) { CommandInvocations++; return Task.FromResult(MediaCommandStatus.Succeeded); }
+        public Task<MediaCommandStatus> TrySkipPreviousAsync(long g, CancellationToken ct) { CommandInvocations++; return Task.FromResult(MediaCommandStatus.Succeeded); }
+        public Task<MediaCommandStatus> TrySkipNextAsync(long g, CancellationToken ct) { CommandInvocations++; return Task.FromResult(MediaCommandStatus.Succeeded); }
+        public Task<MediaCommandStatus> TrySeekAsync(long g, string tk, TimeSpan p, CancellationToken ct) { CommandInvocations++; return Task.FromResult(MediaCommandStatus.Succeeded); }
+        public Task<MediaCommandStatus> TrySetShuffleAsync(long g, bool e, CancellationToken ct) { CommandInvocations++; return Task.FromResult(MediaCommandStatus.Succeeded); }
+        public Task<MediaCommandStatus> TrySetRepeatModeAsync(long g, MediaRepeatMode m, CancellationToken ct) { CommandInvocations++; return Task.FromResult(MediaCommandStatus.Succeeded); }
+        public Task<bool> SelectSessionAsync(string? key, CancellationToken ct) => Task.FromResult(true);
+        public Task RefreshSessionAsync(long g, CancellationToken ct) => Task.CompletedTask;
+        public void Dispose() { }
     }
 
     private sealed class MockWeatherFetcher(Func<DateTime> now) : IWeatherFetcher

@@ -64,7 +64,7 @@
    <!-- Two-Column Body: Fixed Left Nav + Scrollable Right Content -->
    <Grid Grid.Row="2">
     <Grid.ColumnDefinitions>
-     <ColumnDefinition Width="154"/>
+     <ColumnDefinition Width="168"/>
      <ColumnDefinition Width="1"/>
      <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>

@@ -13,12 +13,86 @@ internal sealed class EditorDialog : Flyout
 
     private void Finish(Action save)
     {
-        var ok = Button("完成", save, true);
+        var ok = Button(I18n.T("app.done"), save, true);
         ok.IsDefault = true;
-        var bar = Row(Button("取消", Close), ok);
+        var bar = Row(Button(I18n.T("app.cancel"), Close), ok);
         bar.HorizontalAlignment = HorizontalAlignment.Right;
         bar.Margin = new(0, 10, 0, 0);
         Panel.Children.Add(bar);
+    }
+
+    internal static bool Categories(App app, bool first, Func<EditorDialog,bool?>? present = null)
+    {
+        var doc = app.Document;
+        var dlg = new EditorDialog(I18n.F("dialog.categories_title", app.Active.Count), 500);
+        var options = SmartDesktop.Names.ToDictionary(p => p.Key, p => I18n.CategoryTitle(p.Key, p.Value));
+        foreach (var fence in doc.Fences) options[fence.Id] = I18n.CategoryTitle(fence);
+        var smart = new CheckBox { Content=I18n.T("dialog.auto_classify_new"), Foreground=Ink, IsChecked=doc.SmartGrouping, Margin=new(0,6,22,8) };
+        var recommend = new CheckBox { Content=I18n.T("dialog.recommend_favorites"), Foreground=Ink, IsChecked=doc.RecommendFavorites,
+            ToolTip=I18n.T("dialog.recommend_tip"), Margin=new(0,6,0,8) };
+        if (app.Options.WorkspaceMode == WorkspaceMode.ClassicFences) recommend.Visibility = Visibility.Collapsed;
+        dlg.Panel.Children.Add(Row(smart,recommend));
+        var list = new StackPanel();
+        var edits = new List<(BundleRecord Bundle, string From, ComboBox Choice)>();
+        foreach (var f in doc.Fences.OrderByDescending(x=>x.Id=="review"))
+        {
+            var children = new StackPanel();
+            foreach (var id in f.DockItemIds.Where(app.Active.ContainsKey))
+                children.Children.Add(Text(doc.Items[id].DisplayName,13,Muted));
+            foreach (var key in f.OrderedBundleIds)
+            {
+                if (!doc.Bundles.TryGetValue(key,out var b) || !LayoutEditor.Members(b).Any(app.Active.ContainsKey) ||
+                    !doc.Items.TryGetValue(b.PrimaryItemId,out var item)) continue;
+                var name = Text(b.Title ?? item.DisplayName);
+                name.Width=245;
+                name.TextWrapping=TextWrapping.NoWrap;
+                name.TextTrimming=TextTrimming.CharacterEllipsis;
+                name.ToolTip=item.FilePath;
+                var choice=new ComboBox { ItemsSource=options, DisplayMemberPath="Value", SelectedValuePath="Key",
+                    SelectedValue=f.Id, Width=126, Margin=new(0,3,0,3), ToolTip=I18n.T("dialog.change_cat_tip") };
+                edits.Add((b,f.Id,choice));
+                children.Children.Add(Row(name,choice));
+            }
+            if (children.Children.Count>0)
+                list.Children.Add(new Expander { Header=$"{I18n.CategoryTitle(f)}   {children.Children.Count}", Foreground=Ink, FontSize=14,
+                    Content=children, IsExpanded=f.Id=="review", Padding=new(10,4,0,4), Margin=new(0,5,0,5) });
+        }
+        if (list.Children.Count==0) list.Children.Add(Text(I18n.T("dialog.desktop_empty"),13,Muted));
+        dlg.Panel.Children.Add(Scroll(list,Math.Clamp(SystemParameters.WorkArea.Height-220,100,520)));
+        var apply = Button(first ? I18n.T("dialog.apply_takeover") : I18n.T("app.save"), ()=>dlg.DialogResult=true,true);
+        var buttons=Row(Button(first ? I18n.T("dialog.keep_native") : I18n.T("app.cancel"), dlg.Close),apply);
+        if (!first)
+        {
+            var suggest=Button(I18n.T("dialog.prefill_suggest"),()=>
+            {
+                foreach (var (bundle,_,choice) in edits)
+                    if (bundle.Mode=="single" && doc.Items.TryGetValue(bundle.PrimaryItemId,out var item))
+                    {
+                        var target=SmartDesktop.Suggest(doc,item);
+                        if (target!="review") choice.SelectedValue=target;
+                    }
+            });
+            suggest.ToolTip=I18n.T("dialog.prefill_tip");
+            buttons.Children.Insert(0,suggest);
+        }
+        buttons.HorizontalAlignment=HorizontalAlignment.Right;
+        buttons.Margin=new(0,14,0,0);
+        dlg.Panel.Children.Add(buttons);
+        if ((present==null ? dlg.ShowDialog() : present(dlg))!=true) return false;
+        doc.SmartGrouping=smart.IsChecked==true;
+        doc.RecommendFavorites=recommend.IsChecked==true;
+        if (!doc.RecommendFavorites) { doc.LaunchHistory.Clear(); doc.SuggestedKeys.Clear(); }
+        var editor=new LayoutEditor(doc);
+        foreach (var (b,from,choice) in edits)
+        {
+            if (choice.SelectedValue is not string to || to==from || !doc.Bundles.ContainsKey(b.Id) ||
+                !doc.Items.TryGetValue(b.PrimaryItemId,out var item) ||
+                (!doc.Fences.Any(f=>f.Id==to) && !SmartDesktop.Names.ContainsKey(to))) continue;
+            editor.Move(b,SmartDesktop.Ensure(doc,to));
+            if (b.Mode=="single") doc.CategoryRules[SmartDesktop.RuleKey(item)]=to;
+        }
+        if (doc.RecommendFavorites) SmartDesktop.Recommend(doc,app.Active.Keys.ToHashSet(),DateTime.UtcNow);
+        return true;
     }
 
     internal static string? NameOf(string title, string current)
@@ -36,7 +110,7 @@ internal sealed class EditorDialog : Flyout
     {
         var dlg = new EditorDialog(title, 410);
         var filter = Input();
-        filter.ToolTip = "筛选名称";
+        filter.ToolTip = I18n.T("dialog.filter_name");
         dlg.Panel.Children.Add(filter);
         var list = new StackPanel();
         var boxes = candidates.Distinct().Where(app.Active.ContainsKey)
@@ -48,7 +122,7 @@ internal sealed class EditorDialog : Flyout
                 list.Children.Add(check);
                 return check;
             }).ToList();
-        if (boxes.Count == 0) list.Children.Add(Text("没有可添加的项目", 13, Muted));
+        if (boxes.Count == 0) list.Children.Add(Text(I18n.T("dialog.no_addable"), 13, Muted));
         filter.TextChanged += (_, _) =>
         {
             foreach (var box in boxes) box.Visibility = ((string)box.Content).Contains(filter.Text, StringComparison.OrdinalIgnoreCase)
@@ -71,7 +145,7 @@ internal sealed class EditorDialog : Flyout
             UpdateCount(); count.Text=dlg.Title;
         }
         dlg.Finish(() => {
-            if(required>0 && boxes.Count(b=>b.IsChecked==true)!=required) { MessageBox.Show(dlg,$"请选择 {required} 个图标。"); return; }
+            if(required>0 && boxes.Count(b=>b.IsChecked==true)!=required) { MessageBox.Show(dlg,I18n.F("dialog.pick_exact_count", required)); return; }
             dlg.DialogResult=true;
         });
         return dlg.ShowDialog() == true ? boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList() : [];
@@ -79,7 +153,7 @@ internal sealed class EditorDialog : Flyout
 
     internal static bool Chain(LayoutDocument doc, BundleRecord b)
     {
-        var dlg = new EditorDialog("联动启动", 548);
+        var dlg = new EditorDialog(I18n.T("dialog.chain_title"), 584);
         var list = new StackPanel();
         dlg.Panel.Children.Add(Scroll(list, 340));
         var rows = new List<(string Id, CheckBox Enabled, TextBox Delay, ComboBox Mode, StackPanel Row)>();
@@ -90,8 +164,8 @@ internal sealed class EditorDialog : Flyout
                 ToolTip = doc.Items[id].FilePath, VerticalContentAlignment = VerticalAlignment.Center };
             var delay = Input((step?.DelayMs ?? 0).ToString());
             delay.Width = 68;
-            delay.ToolTip = "启动前延迟（毫秒）";
-            var mode = new ComboBox { ItemsSource = new[] { "仅延迟", "等待窗口就绪", "启动前确认" }, Width = 112,
+            delay.ToolTip = I18n.T("dialog.delay_tip");
+            var mode = new ComboBox { ItemsSource = new[] { I18n.T("dialog.wait_delay"), I18n.T("dialog.wait_idle"), I18n.T("dialog.wait_confirm") }, Width = 148,
                 SelectedIndex = step?.Wait switch { "idle" => 1, "confirm" => 2, _ => 0 }, Margin = new(6, 0, 6, 0) };
             var line = Row(enabled, delay, Text(" ms", 11, Muted), mode);
             line.Children.Add(Button("↑", () => Move(-1)));
@@ -115,13 +189,13 @@ internal sealed class EditorDialog : Flyout
             {
                 if (!int.TryParse(r.Delay.Text, out int ms) || ms is < 0 or > 600000)
                 {
-                    MessageBox.Show(dlg, "延迟范围为 0–600000 毫秒。");
+                    MessageBox.Show(dlg, I18n.T("dialog.delay_range_err"));
                     r.Delay.Focus();
                     return;
                 }
                 steps.Add(new(r.Id, ms, r.Mode.SelectedIndex switch { 1 => "idle", 2 => "confirm", _ => "delay" }));
             }
-            if (steps.All(s => s.ItemId != b.PrimaryItemId)) { MessageBox.Show(dlg, "请选择主程序。"); return; }
+            if (steps.All(s => s.ItemId != b.PrimaryItemId)) { MessageBox.Show(dlg, I18n.T("dialog.primary_required")); return; }
             b.LaunchChain = steps;
             dlg.DialogResult = true;
         });
@@ -130,9 +204,9 @@ internal sealed class EditorDialog : Flyout
 
     internal static CitySelectionResult? PickCity(WeatherService weather, WeatherConfig current)
     {
-        var dlg = new EditorDialog("天气城市", 386);
+        var dlg = new EditorDialog(I18n.T("dialog.city_title"), 400);
         var query = Input(current.AutoLocate ? "" : current.CityName);
-        query.ToolTip = "输入城市名（支持中文或英文）";
+        query.ToolTip = I18n.T("dialog.city_hint");
         query.IsEnabled = !current.AutoLocate;
         dlg.Panel.Children.Add(query);
 
@@ -144,7 +218,7 @@ internal sealed class EditorDialog : Flyout
 
         var autoCheck = new CheckBox
         {
-            Content = "允许自动定位（清空手动城市）",
+            Content = I18n.T("dialog.city_auto_check"),
             IsChecked = current.AutoLocate,
             Foreground = Ink,
             Margin = new Thickness(2, 6, 2, 2),
@@ -177,7 +251,7 @@ internal sealed class EditorDialog : Flyout
                 row.Margin = new Thickness(0, 2, 0, 2);
                 list.Children.Add(row);
             }
-            if (count == 0) list.Children.Add(Text("未找到匹配城市", 12.5, Muted));
+            if (count == 0) list.Children.Add(Text(I18n.T("dialog.city_not_found"), 12.5, Muted));
         }
 
         RenderCities(WeatherService.SearchBuiltIn(query.Text).Take(24));
@@ -256,7 +330,7 @@ internal sealed class EditorDialog : Flyout
 
     internal static RailSlotRef? PickRailReplacement(App app)
     {
-        var dlg = new EditorDialog("更换左侧图标", 410);
+        var dlg = new EditorDialog(I18n.T("dialog.replace_rail_title"), 410);
         var filter = Input();
         dlg.Panel.Children.Add(filter);
         var list = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -266,14 +340,14 @@ internal sealed class EditorDialog : Flyout
         foreach (var sys in SystemItems.All)
         {
             var s = sys;
-            var btn = Button($"[系统] {s.DisplayName}", () =>
+            var btn = Button(I18n.F("sys.prefix", s.LocalizedName), () =>
             {
                 chosen = new RailSlotRef { Kind = "system", TargetId = s.Id };
                 dlg.DialogResult = true;
             });
             btn.HorizontalContentAlignment = HorizontalAlignment.Left;
             btn.HorizontalAlignment = HorizontalAlignment.Stretch;
-            rows.Add((s.DisplayName, btn));
+            rows.Add((s.LocalizedName, btn));
             list.Children.Add(btn);
         }
 
@@ -305,7 +379,7 @@ internal sealed class EditorDialog : Flyout
     internal static List<RailSlotRef>? ManageRailSlots(App app)
     {
         int cap = LeftRailService.TargetSlotCount;
-        var dlg = new EditorDialog($"管理左侧图标（最多 {cap} 个）", 420);
+        var dlg = new EditorDialog(I18n.F("dialog.manage_rail_title", cap), 420);
         var filter = Input();
         dlg.Panel.Children.Add(filter);
         var list = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -334,7 +408,7 @@ internal sealed class EditorDialog : Flyout
         }
 
         foreach (var sys in SystemItems.All)
-            AddOption(new RailSlotRef { Kind = "system", TargetId = sys.Id }, $"[系统] {sys.DisplayName}", sys.ParsingPath);
+            AddOption(new RailSlotRef { Kind = "system", TargetId = sys.Id }, I18n.F("sys.prefix", sys.LocalizedName), sys.ParsingPath);
 
         foreach (var id in app.Active.Keys.OrderBy(id => app.Document.Items[id].DisplayName, StringComparer.CurrentCultureIgnoreCase))
         {
@@ -342,7 +416,7 @@ internal sealed class EditorDialog : Flyout
             AddOption(new RailSlotRef { Kind = "item", TargetId = id }, item.DisplayName, item.FilePath);
         }
 
-        void RefreshCount() => countText.Text = $"已选 {boxes.Count(x => x.Box.IsChecked == true)} / {cap}";
+        void RefreshCount() => countText.Text = I18n.F("dialog.selected_ratio", boxes.Count(x => x.Box.IsChecked == true), cap);
         foreach (var (_, box) in boxes)
         {
             box.Click += (_, _) =>
@@ -387,7 +461,7 @@ internal sealed class EditorDialog : Flyout
 
     internal static List<FavoriteRef>? ManageFavorites(App app)
     {
-        var dlg = new EditorDialog("管理「常用」应用", 420);
+        var dlg = new EditorDialog(I18n.T("dialog.manage_favorites_title"), 420);
         var filter = Input();
         dlg.Panel.Children.Add(filter);
         var list = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -405,8 +479,8 @@ internal sealed class EditorDialog : Flyout
             .ThenBy(b => b.Title ?? (app.Document.Items.TryGetValue(b.PrimaryItemId, out var pi) ? pi.DisplayName : "")))
         {
             string name = b.Mode == "suite"
-                ? $"[套件] {b.Title}"
-                : $"[联动] {(app.Document.Items.TryGetValue(b.PrimaryItemId, out var pi) ? pi.DisplayName : b.Title)}";
+                ? I18n.F("dialog.prefix_suite", b.Title)
+                : I18n.F("dialog.prefix_paired", app.Document.Items.TryGetValue(b.PrimaryItemId, out var pi) ? pi.DisplayName : b.Title);
             if (b.Mode == "paired") coveredPrimaryIds.Add(b.PrimaryItemId);
 
             var r = new FavoriteRef { RefType = "bundle", RefId = b.Id };

@@ -64,6 +64,15 @@ internal static class FavoritesService
             string.Equals(f.RefId, refId, StringComparison.OrdinalIgnoreCase));
     }
 
+    internal static bool Represents(LayoutDocument doc, string type, string id)
+    {
+        if (Contains(doc, type, id)) return true;
+        if (type == "bundle")
+            return doc.Bundles.TryGetValue(id, out var b) && b.Mode == "paired" && Contains(doc, "item", b.PrimaryItemId);
+        return doc.Stage.Favorites.Any(f => f.RefType == "bundle" && doc.Bundles.TryGetValue(f.RefId, out var pair)
+            && pair.Mode == "paired" && pair.PrimaryItemId == id);
+    }
+
     internal static bool Add(LayoutDocument doc, string refType, string refId)
     {
         LayoutMigrationService.EnsureCollections(doc);
@@ -88,6 +97,7 @@ internal static class FavoritesService
         }
 
         doc.Stage.Favorites.Add(new FavoriteRef { RefType = normalizedType, RefId = refId });
+        doc.HiddenSuggestions.Remove($"{normalizedType}:{refId}");
         doc.Stage.FavoritesInitialized = true;
         return true;
     }
@@ -99,6 +109,11 @@ internal static class FavoritesService
             string.Equals(f.RefType, refType, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(f.RefId, refId, StringComparison.OrdinalIgnoreCase));
         if (removed > 0) doc.Stage.FavoritesInitialized = true;
+        if (removed > 0 && doc.RecommendFavorites)
+        {
+            doc.SuggestedKeys.Remove($"{refType}:{refId}");
+            doc.HiddenSuggestions.Add($"{refType}:{refId}");
+        }
         return removed > 0;
     }
 
@@ -116,6 +131,7 @@ internal static class FavoritesService
         if (to < 0) { list.Add(moved); return true; }
         int dest = Math.Clamp(to + (insertAfter ? 1 : 0), 0, list.Count);
         list.Insert(dest, moved);
+        doc.SuggestedKeys.Remove(sourceKey);
         doc.Stage.FavoritesInitialized = true;
         return true;
     }

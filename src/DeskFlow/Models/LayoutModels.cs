@@ -7,6 +7,13 @@ public sealed class LayoutDocument
     public int Version { get; set; } = 3;
     public List<string> Inbox { get; set; } = [];
     public List<string> RecentItems { get; set; } = [];
+    public bool SmartGrouping { get; set; }
+    public bool PreviewPending { get; set; }
+    public Dictionary<string,string> CategoryRules { get; set; } = [];
+    public bool RecommendFavorites { get; set; }
+    public HashSet<string> SuggestedKeys { get; set; } = [];
+    public HashSet<string> HiddenSuggestions { get; set; } = [];
+    public Dictionary<string,List<DateTime>> LaunchHistory { get; set; } = [];
     public Settings Settings { get; set; } = new();
     public StageConfig Stage { get; set; } = new();
     public Dictionary<string, ItemRecord> Items { get; set; } = [];
@@ -44,6 +51,8 @@ public sealed class Settings
     public bool ShowBorders { get; set; } = true;
     public bool SnapAlign { get; set; } = true;
     public bool LightFlyouts { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UiLanguage { get; set; }
     public HostMode HostMode { get; set; } = HostMode.DesktopZOrder;
     public string SpotlightHotkey { get; set; } = "Alt+Space";
     public string? SpotlightMonitorKey { get; set; }
@@ -79,6 +88,9 @@ public sealed class CachedPaletteRecord
 
 public sealed class StageConfig
 {
+    public bool? Sidebar { get; set; }
+    public StagePosition? OtherClock { get; set; }
+    public StagePosition? OtherPanel { get; set; }
     public bool LockPositions { get; set; }
     public StagePosition? CenterPosition { get; set; }
     public StagePosition? RightPosition { get; set; }
@@ -115,6 +127,7 @@ public sealed class WeatherConfig
     public double? Longitude { get; set; }
     // Off by default per privacy requirement (P1-8): user opts in explicitly.
     public bool AutoLocate { get; set; }
+    public bool WindowsLocation { get; set; }
     // M5-1A: Persist last auto-located city separately from manual CityName.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LastAutoCityName { get; set; }
@@ -129,6 +142,10 @@ public sealed class WeatherConfig
 
 public sealed class LayoutProfile
 {
+    // Older profiles only captured classic fence geometry.
+    public bool? Sidebar { get; set; }
+    public StagePosition? CenterPosition { get; set; }
+    public StagePosition? RightPosition { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string Name { get; set; } = "";
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
@@ -161,6 +178,7 @@ public sealed class FenceSnapshot
 
 public sealed class ItemRecord
 {
+    [JsonIgnore] public string ProductInfo { get; set; } = "";
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string DisplayName { get; set; } = "";
     public string FilePath { get; set; } = "";

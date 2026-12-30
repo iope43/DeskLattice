@@ -49,10 +49,19 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
     private readonly System.Windows.Shapes.Path wavePath;
     private readonly TextBlock sourceText;
     private readonly TextBlock sourceChevron;
-    private readonly Grid titleClipHost;
+    private readonly MarqueeHost titleClipHost;
     private readonly TextBlock titleText;
     private readonly TranslateTransform titleScrollShift = new();
+    private readonly MarqueeHost artistClipHost;
     private readonly TextBlock artistText;
+    private readonly TranslateTransform artistScrollShift = new();
+    private AnimationClock? titleMarqueeClock;
+    private AnimationClock? artistMarqueeClock;
+    private bool lyricMarqueePaused;
+    private double lastTitleViewportW;
+    private double lastArtistViewportW;
+    private int lyricScrollGen;
+    private double currentLineDurationMs = 5000;
     private readonly Image coverImage;
     private readonly Border coverFallback;
     private readonly Border coverFrame;
@@ -163,10 +172,10 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             Background = Brushes.Transparent,
             Cursor = Cursors.Hand,
             Visibility = Visibility.Collapsed,
-            ToolTip = "选择播放音源",
+            ToolTip = I18n.T("media.source_tip"),
             Child = new TextBlock
             {
-                Text = "音源 ⌄",
+                Text = I18n.T("media.source_chip"),
                 FontFamily = TileVisuals.StageTextFont,
                 FontSize = 11.5,
                 Foreground = TileVisuals.DynamicSecondaryInk(),
@@ -179,7 +188,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         idleRight.Children.Add(idleSourceBtn);
 
         idleVolumePath = CreateStrokePath(VolMidGeom, 1.7);
-        idleMuteBtn = CreateTransportButton(WrapVector(idleVolumePath, 14), "静音 / 滚轮调音", 26, false, ToggleMuteFromUi);
+        idleMuteBtn = CreateTransportButton(WrapVector(idleVolumePath, 14), I18n.T("media.volume_tip_short"), 26, false, ToggleMuteFromUi);
         idleMuteBtn.Visibility = Visibility.Collapsed;
         idleMuteBtn.PreviewMouseWheel += OnVolumeWheel;
         idleRight.Children.Add(idleMuteBtn);
@@ -193,7 +202,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
 
         idleLabel = new TextBlock
         {
-            Text = "未在播放",
+            Text = I18n.T("media.idle"),
             FontFamily = TileVisuals.StageTextFont,
             FontSize = 13,
             VerticalAlignment = VerticalAlignment.Center
@@ -273,14 +282,15 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             TextWrapping = TextWrapping.NoWrap,
             RenderTransform = titleScrollShift
         };
-        titleClipHost = new Grid
+        titleClipHost = new MarqueeHost
         {
             ClipToBounds = true,
             Background = Brushes.Transparent,
             Children = { titleText }
         };
-        titleClipHost.MouseEnter += (_, _) => StartTitleMarqueeIfOverflow();
-        titleClipHost.MouseLeave += (_, _) => ResetTitleMarquee();
+        titleClipHost.MouseEnter += (_, _) => { if (!showingLyric) StartTitleMarqueeIfOverflow(); };
+        titleClipHost.MouseLeave += (_, _) => { if (!showingLyric) ResetTitleMarquee(); };
+        titleClipHost.SizeChanged += OnTitleViewportSizeChanged;
         infoStack.Children.Add(titleClipHost);
 
         artistText = new TextBlock
@@ -288,9 +298,18 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             FontFamily = TileVisuals.StageTextFont,
             FontSize = 13,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 2, 0, 0)
+            TextWrapping = TextWrapping.NoWrap,
+            RenderTransform = artistScrollShift
         };
-        infoStack.Children.Add(artistText);
+        artistClipHost = new MarqueeHost
+        {
+            ClipToBounds = true,
+            Background = Brushes.Transparent,
+            Margin = new Thickness(0, 2, 0, 0),
+            Children = { artistText }
+        };
+        artistClipHost.SizeChanged += OnArtistViewportSizeChanged;
+        infoStack.Children.Add(artistClipHost);
         Grid.SetColumn(infoStack, 0);
         topGrid.Children.Add(infoStack);
 
@@ -405,14 +424,14 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         // Left slot: Shuffle (or compact More button when narrow)
         shufflePath = CreateStrokePath(ShuffleGeom, 1.8);
         shuffleDot = CreateActiveDot();
-        shuffleBtn = CreateTransportButton(WrapWithDot(WrapVector(shufflePath, 13.5), shuffleDot), "随机播放", 28, false,
+        shuffleBtn = CreateTransportButton(WrapWithDot(WrapVector(shufflePath, 13.5), shuffleDot), I18n.T("media.shuffle"), 28, false,
             () => ShuffleToggleRequested?.Invoke());
         shuffleBtn.HorizontalAlignment = HorizontalAlignment.Left;
         Grid.SetColumn(shuffleBtn, 0);
         controlsBar.Children.Add(shuffleBtn);
 
         morePath = CreateFillPath("M5,12 A1.8,1.8 0 1,0 8.6,12 A1.8,1.8 0 1,0 5,12 Z M10.2,12 A1.8,1.8 0 1,0 13.8,12 A1.8,1.8 0 1,0 10.2,12 Z M15.4,12 A1.8,1.8 0 1,0 19,12 A1.8,1.8 0 1,0 15.4,12 Z");
-        moreBtn = CreateTransportButton(WrapVector(morePath, 14), "更多播放选项", 24, false, () =>
+        moreBtn = CreateTransportButton(WrapVector(morePath, 14), I18n.T("media.more_options"), 24, false, () =>
         {
             var menu = BuildContextMenu();
             menu.PlacementTarget = moreBtn;
@@ -432,7 +451,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             VerticalAlignment = VerticalAlignment.Center
         };
         prevPath = CreateFillPath("M6,5 H8 V19 H6 Z M9.5,12 L18,6 V18 Z");
-        prevBtn = CreateTransportButton(WrapVector(prevPath, 13.5), "上一首", 28, false, () => PreviousRequested?.Invoke());
+        prevBtn = CreateTransportButton(WrapVector(prevPath, 13.5), I18n.T("media.prev"), 28, false, () => PreviousRequested?.Invoke());
 
         playPauseIcon = new System.Windows.Shapes.Path
         {
@@ -441,12 +460,12 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             Height = 14,
             Data = PlayGeom
         };
-        playPauseBtn = CreateTransportButton(playPauseIcon, "播放 / 暂停", 32, true,
+        playPauseBtn = CreateTransportButton(playPauseIcon, I18n.T("media.play_pause"), 32, true,
             () => TogglePlayPauseRequested?.Invoke());
         playPauseBtn.Margin = new Thickness(8, 0, 8, 0);
 
         nextPath = CreateFillPath("M16,5 H18 V19 H16 Z M6,6 L14.5,12 L6,18 Z");
-        nextBtn = CreateTransportButton(WrapVector(nextPath, 13.5), "下一首", 28, false, () => NextRequested?.Invoke());
+        nextBtn = CreateTransportButton(WrapVector(nextPath, 13.5), I18n.T("media.next"), 28, false, () => NextRequested?.Invoke());
 
         centerGroup.Children.Add(prevBtn);
         centerGroup.Children.Add(playPauseBtn);
@@ -477,7 +496,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         repeatVisual.Children.Add(WrapVector(repeatPath, 14));
         repeatVisual.Children.Add(repeatOneBadge);
         repeatDot = CreateActiveDot();
-        repeatBtn = CreateTransportButton(WrapWithDot(repeatVisual, repeatDot), "循环模式", 28, false,
+        repeatBtn = CreateTransportButton(WrapWithDot(repeatVisual, repeatDot), I18n.T("media.repeat"), 28, false,
             () => RepeatCycleRequested?.Invoke());
         rightGroup.Children.Add(repeatBtn);
 
@@ -491,7 +510,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         volumeGroup.PreviewMouseWheel += OnVolumeWheel;
 
         volumePath = CreateStrokePath(VolMidGeom, 1.7);
-        muteBtn = CreateTransportButton(WrapVector(volumePath, 14), "静音 / 滚轮调音", 26, false, ToggleMuteFromUi);
+        muteBtn = CreateTransportButton(WrapVector(volumePath, 14), I18n.T("media.volume_tip_short"), 26, false, ToggleMuteFromUi);
         volumeGroup.Children.Add(muteBtn);
 
         volumeFill = new Border
@@ -552,6 +571,28 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         UpdateAudio(AudioVolumeSnapshot.Unavailable);
     }
 
+    internal void ApplyLanguage()
+    {
+        idleLabel.Text = I18n.T("media.idle");
+        idleSourceBtn.ToolTip = I18n.T("media.source_tip");
+        if (idleSourceBtn.Child is TextBlock tb) tb.Text = I18n.T("media.source_chip");
+        prevBtn.ToolTip = I18n.T("media.prev");
+        nextBtn.ToolTip = I18n.T("media.next");
+        moreBtn.ToolTip = I18n.T("media.more_options");
+        UpdateAudio(audioSnapshot);
+        var currentSnap = snapshot;
+        if (currentSnap.HasSession)
+        {
+            bool multiSession = currentSnap.Sessions.Count > 1;
+            sourceBtn.ToolTip = multiSession
+                ? I18n.F("media.source_multi_tip", currentSnap.SourceDisplayName, currentSnap.Sessions.Count)
+                : currentSnap.SourceDisplayName;
+        }
+        // If target language is set to Follow App Language, refresh translation cache/language immediately
+        if (I18n.NormalizeExactCode(GetTranslationConfig().TargetLanguage) is null && snapshot.HasSession && OnlineLyrics.IsSupportedPlayer(snapshot))
+            ReloadTranslationConfig(retrigger: true);
+    }
+
     internal void ApplySettings(double opacity, bool borders, bool animate = false)
     {
         boxOpacity = opacity;
@@ -580,7 +621,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         idleVolumePath.Data = geom;
 
         int pct = (int)Math.Round(next.VolumeScalar * 100);
-        string tip = next.IsMuted ? $"已静音（{pct}%）· 点击取消 · 滚轮调节" : $"系统音量 {pct}% · 点击静音 · 滚轮调节";
+        string tip = next.IsMuted ? I18n.F("media.volume_muted_tip", pct) : I18n.F("media.volume_tip", pct);
         muteBtn.ToolTip = tip;
         idleMuteBtn.ToolTip = tip;
         volumeHitArea.ToolTip = tip;
@@ -616,21 +657,28 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
                        snapshot.DominantTint != next.DominantTint ||
                        (snapshot.AlbumArt is null) != (next.AlbumArt is null);
         bool trackChanged = snapshot.TrackKey != next.TrackKey || snapshot.HasSession != next.HasSession;
+        bool wasPlaying = snapshot.PlaybackState == MediaPlaybackState.Playing;
         snapshot = next;
+        SyncLocalClockOnSnapshot(next, trackChanged, wasPlaying, DateTime.UtcNow);
         if (trackChanged)
         {
             offsetMs = 0;
+            showingLyric = false;
+            displayedIndex = -2;
+            StopAllMarquees();
             titleText.FontSize = 17.5;
             artistText.ToolTip = null;
             LoadLyrics();
         }
-        displayedIndex = -2;
         if (recolor) UpdateBackdrop(animate: true);
         ApplyForegroundPalette();
         SyncProgressTimer();
 
         if (!next.HasSession)
         {
+            showingLyric = false;
+            displayedIndex = -2;
+            StopAllMarquees();
             Child = idleRoot;
             coverImage.Source = null;
             // P0-3: Show session switcher even in idle when paused sessions exist!
@@ -639,20 +687,34 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         }
 
         Child = activeRoot;
-        sourceText.Text = next.SourceDisplayName;
         bool multiSession = next.Sessions.Count > 1;
         sourceChevron.Visibility = multiSession ? Visibility.Visible : Visibility.Collapsed;
         sourceBtn.Cursor = multiSession ? Cursors.Hand : Cursors.Arrow;
         sourceBtn.ToolTip = multiSession
-            ? $"{next.SourceDisplayName}（点击切换音源，共 {next.Sessions.Count} 个）"
+            ? I18n.F("media.source_multi_tip", next.SourceDisplayName, next.Sessions.Count)
             : next.SourceDisplayName;
 
-        if (!string.Equals(titleText.Text, next.Title, StringComparison.Ordinal))
-            ResetTitleMarquee();
-        titleText.Text = next.Title;
-        titleText.ToolTip = next.Title;
-        artistText.Text = string.IsNullOrWhiteSpace(next.Artist) ? next.AlbumTitle : next.Artist;
-        artistText.Visibility = string.IsNullOrWhiteSpace(artistText.Text) ? Visibility.Collapsed : Visibility.Visible;
+        if (!showingLyric)
+        {
+            sourceText.Text = next.SourceDisplayName;
+            titleText.FontSize = 17.5;
+            if (!string.Equals(titleText.Text, next.Title, StringComparison.Ordinal))
+                ResetTitleMarquee();
+            titleText.Text = next.Title;
+            titleText.ToolTip = next.Title;
+            artistText.Text = string.IsNullOrWhiteSpace(next.Artist) ? next.AlbumTitle : next.Artist;
+            artistText.ToolTip = artistText.Text;
+            var artistVis = string.IsNullOrWhiteSpace(artistText.Text) ? Visibility.Collapsed : Visibility.Visible;
+            artistText.Visibility = artistVis;
+            artistClipHost.Visibility = artistVis;
+        }
+        else
+        {
+            sourceText.Text = next.Title;
+            bool nowPlaying = next.PlaybackState == MediaPlaybackState.Playing;
+            if (wasPlaying != nowPlaying)
+                SyncLyricMarqueePlayback(nowPlaying);
+        }
 
         if (next.AlbumArt is not null)
         {
@@ -683,9 +745,17 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         var caps = next.EffectiveCapabilities;
         bool isPlaying = next.PlaybackState == MediaPlaybackState.Playing;
         playPauseIcon.Data = isPlaying ? PauseGeom : PlayGeom;
-        playPauseBtn.ToolTip = isPlaying ? "暂停" : "播放";
-        playPauseBtn.IsEnabled = caps.CanPlay || caps.CanPause || caps.CanTogglePlayPause;
-        playPauseBtn.Opacity = playPauseBtn.IsEnabled ? 1.0 : 0.35;
+        bool canPlayToggle = caps.CanPlay || caps.CanPause || caps.CanTogglePlayPause;
+        playPauseBtn.IsEnabled = canPlayToggle;
+        playPauseBtn.Opacity = canPlayToggle ? 1.0 : 0.35;
+        ToolTipService.SetShowOnDisabled(playPauseBtn, true);
+        playPauseBtn.ToolTip = canPlayToggle
+            ? (isPlaying ? I18n.T("media.pause") : I18n.T("media.play"))
+            : (next.ActiveSessionKey.StartsWith("local:cloudmusic", StringComparison.OrdinalIgnoreCase)
+                ? I18n.T("media.local_netease_tip")
+                : next.ActiveSessionKey.StartsWith("local:", StringComparison.OrdinalIgnoreCase)
+                    ? I18n.T("media.local_readonly_tip")
+                    : I18n.T("media.play_unsupported"));
 
         prevBtn.IsEnabled = caps.CanPrevious;
         prevBtn.Opacity = caps.CanPrevious ? 1.0 : 0.32;
@@ -697,8 +767,8 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         shuffleBtn.Opacity = caps.CanShuffle ? (shuffleOn ? 1.0 : 0.72) : 0.30;
         shuffleDot.Visibility = caps.CanShuffle && shuffleOn ? Visibility.Visible : Visibility.Collapsed;
         shuffleBtn.ToolTip = !caps.CanShuffle
-            ? "当前播放器不支持随机播放"
-            : (shuffleOn ? "随机播放：已开启" : "随机播放：已关闭");
+            ? I18n.T("media.shuffle_unsupported")
+            : (shuffleOn ? I18n.T("media.shuffle_on") : I18n.T("media.shuffle_off"));
 
         var repMode = next.RepeatMode ?? MediaRepeatMode.None;
         bool repeatOn = repMode != MediaRepeatMode.None;
@@ -707,17 +777,20 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         repeatDot.Visibility = caps.CanRepeat && repeatOn ? Visibility.Visible : Visibility.Collapsed;
         repeatOneBadge.Visibility = caps.CanRepeat && repMode == MediaRepeatMode.Track ? Visibility.Visible : Visibility.Collapsed;
         repeatBtn.ToolTip = !caps.CanRepeat
-            ? "当前播放器不支持循环模式"
+            ? I18n.T("media.repeat_unsupported")
             : repMode switch
             {
-                MediaRepeatMode.List => "循环模式：列表",
-                MediaRepeatMode.Track => "循环模式：单曲",
-                _ => "循环模式：关闭"
+                MediaRepeatMode.List => I18n.T("media.repeat_tip_list"),
+                MediaRepeatMode.Track => I18n.T("media.repeat_tip_track"),
+                _ => I18n.T("media.repeat_tip_off")
             };
 
         bool seekable = caps.CanSeek && next.EndTime > next.StartTime;
         progressHitArea.Cursor = seekable ? Cursors.Hand : Cursors.Arrow;
-        if (!seekable) progressHitArea.ToolTip = "当前播放器不支持拖动进度";
+        if (!seekable)
+            progressHitArea.ToolTip = !HasRealSmtcTimeline && HasEstimatedTimeline()
+                ? I18n.T("media.seek_estimated_tip")
+                : I18n.T("media.seek_unsupported");
 
         if (scrubState == ScrubState.Idle)
             UpdateProgressVisual(DateTime.UtcNow);
@@ -800,10 +873,12 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         double overflow = titleText.DesiredSize.Width - viewportW;
         if (overflow <= 3)
         {
+            titleClipHost.UnboundedWidth = false;
             titleText.TextTrimming = TextTrimming.CharacterEllipsis;
             return;
         }
 
+        titleClipHost.UnboundedWidth = true;
         double dist = overflow + 8;
         var anim = new DoubleAnimation(0, -dist, TimeSpan.FromMilliseconds(Math.Clamp(dist * 26, 1200, 5500)))
         {
@@ -812,14 +887,179 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             RepeatBehavior = RepeatBehavior.Forever,
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
         };
-        titleScrollShift.BeginAnimation(TranslateTransform.XProperty, anim);
+        titleMarqueeClock = anim.CreateClock();
+        titleScrollShift.ApplyAnimationClock(TranslateTransform.XProperty, titleMarqueeClock);
     }
 
     private void ResetTitleMarquee()
     {
-        titleScrollShift.BeginAnimation(TranslateTransform.XProperty, null);
-        titleScrollShift.X = 0;
-        titleText.TextTrimming = TextTrimming.CharacterEllipsis;
+        StopMarquee(titleClipHost, titleText, titleScrollShift, ref titleMarqueeClock);
+    }
+
+    private void StopAllMarquees()
+    {
+        lyricScrollGen++;
+        lyricMarqueePaused = false;
+        StopMarquee(titleClipHost, titleText, titleScrollShift, ref titleMarqueeClock);
+        StopMarquee(artistClipHost, artistText, artistScrollShift, ref artistMarqueeClock);
+    }
+
+    private static void StopMarquee(MarqueeHost host, TextBlock tb, TranslateTransform shift, ref AnimationClock? clock)
+    {
+        clock?.Controller?.Stop();
+        clock = null;
+        shift.ApplyAnimationClock(TranslateTransform.XProperty, null);
+        shift.BeginAnimation(TranslateTransform.XProperty, null);
+        shift.X = 0;
+        host.UnboundedWidth = false;
+        tb.TextTrimming = TextTrimming.CharacterEllipsis;
+    }
+
+    internal static (double LeadMs, double ScrollMs, double TailMs) ComputeLyricScrollTimings(double overflowDip, double lineDurationMs)
+    {
+        double dist = Math.Max(0, overflowDip) + 8.0;
+        double safeLineMs = Math.Clamp(lineDurationMs > 0 ? lineDurationMs : 5000.0, 1600.0, 15000.0);
+        double leadMs = Math.Clamp(safeLineMs * 0.14, 220.0, 750.0);
+        double tailMs = Math.Clamp(safeLineMs * 0.16, 260.0, 850.0);
+        double availableMs = Math.Max(650.0, safeLineMs - leadMs - tailMs);
+        double naturalMs = dist * 20.0;
+        double scrollMs = Math.Clamp(naturalMs, 650.0, Math.Min(9000.0, availableMs));
+        return (leadMs, scrollMs, tailMs);
+    }
+
+    private bool StartLineAutoScroll(MarqueeHost host, TextBlock tb, TranslateTransform shift,
+        ref AnimationClock? clock, double lineDurationMs, bool isPlaying)
+    {
+        StopMarquee(host, tb, shift, ref clock);
+        if (!SystemParameters.ClientAreaAnimation || string.IsNullOrWhiteSpace(tb.Text)) return true;
+
+        double viewportW = host.ActualWidth;
+        if (viewportW < 20) return false;
+
+        tb.TextTrimming = TextTrimming.None;
+        tb.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double overflow = tb.DesiredSize.Width - viewportW;
+        if (overflow <= 3)
+        {
+            host.UnboundedWidth = false;
+            tb.TextTrimming = TextTrimming.CharacterEllipsis;
+            return true;
+        }
+
+        host.UnboundedWidth = true;
+        double dist = overflow + 8.0;
+        var (leadMs, scrollMs, tailMs) = ComputeLyricScrollTimings(overflow, lineDurationMs);
+
+        var anim = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.HoldEnd };
+        anim.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(leadMs))));
+        anim.KeyFrames.Add(new LinearDoubleKeyFrame(-dist, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(leadMs + scrollMs))));
+        anim.KeyFrames.Add(new LinearDoubleKeyFrame(-dist, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(leadMs + scrollMs + tailMs))));
+
+        clock = anim.CreateClock();
+        shift.ApplyAnimationClock(TranslateTransform.XProperty, clock);
+        lyricMarqueePaused = !isPlaying;
+        if (!isPlaying) clock.Controller?.Pause();
+        return true;
+    }
+
+    private void ScheduleLyricAutoScroll(double lineDurationMs)
+    {
+        currentLineDurationMs = lineDurationMs;
+        int gen = ++lyricScrollGen;
+        bool isPlaying = snapshot.PlaybackState == MediaPlaybackState.Playing;
+        lyricMarqueePaused = !isPlaying;
+        bool titleReady = StartLineAutoScroll(titleClipHost, titleText, titleScrollShift, ref titleMarqueeClock, lineDurationMs, isPlaying);
+        bool artistReady = artistClipHost.Visibility != Visibility.Visible ||
+            StartLineAutoScroll(artistClipHost, artistText, artistScrollShift, ref artistMarqueeClock, lineDurationMs, isPlaying);
+        if (titleReady && artistReady) return;
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (gen != lyricScrollGen || !showingLyric) return;
+            bool playingNow = snapshot.PlaybackState == MediaPlaybackState.Playing;
+            lyricMarqueePaused = !playingNow;
+            if (!titleReady)
+                StartLineAutoScroll(titleClipHost, titleText, titleScrollShift, ref titleMarqueeClock, currentLineDurationMs, playingNow);
+            if (!artistReady && artistClipHost.Visibility == Visibility.Visible)
+                StartLineAutoScroll(artistClipHost, artistText, artistScrollShift, ref artistMarqueeClock, currentLineDurationMs, playingNow);
+        }));
+    }
+
+    private void SyncLyricMarqueePlayback(bool isPlaying)
+    {
+        if (!showingLyric) return;
+        lyricMarqueePaused = !isPlaying;
+        if (isPlaying)
+        {
+            titleMarqueeClock?.Controller?.Resume();
+            artistMarqueeClock?.Controller?.Resume();
+        }
+        else
+        {
+            titleMarqueeClock?.Controller?.Pause();
+            artistMarqueeClock?.Controller?.Pause();
+        }
+    }
+
+    private void OnTitleViewportSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double w = e.NewSize.Width;
+        if (Math.Abs(w - lastTitleViewportW) < 2) return;
+        lastTitleViewportW = w;
+        if (showingLyric && w >= 20)
+            StartLineAutoScroll(titleClipHost, titleText, titleScrollShift, ref titleMarqueeClock,
+                currentLineDurationMs, snapshot.PlaybackState == MediaPlaybackState.Playing);
+    }
+
+    private void OnArtistViewportSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double w = e.NewSize.Width;
+        if (Math.Abs(w - lastArtistViewportW) < 2) return;
+        lastArtistViewportW = w;
+        if (showingLyric && artistClipHost.Visibility == Visibility.Visible && w >= 20)
+            StartLineAutoScroll(artistClipHost, artistText, artistScrollShift, ref artistMarqueeClock,
+                currentLineDurationMs, snapshot.PlaybackState == MediaPlaybackState.Playing);
+    }
+
+    internal bool IsTitleMarqueeActive => titleMarqueeClock is not null;
+    internal bool IsTitleMarqueePaused => titleMarqueeClock is not null && (lyricMarqueePaused || titleMarqueeClock.IsPaused);
+    internal bool IsArtistMarqueeActive => artistMarqueeClock is not null;
+    internal bool IsTitleHostUnbounded => titleClipHost.UnboundedWidth;
+
+    private sealed class MarqueeHost : Panel
+    {
+        private bool unboundedWidth;
+        internal bool UnboundedWidth
+        {
+            get => unboundedWidth;
+            set
+            {
+                if (unboundedWidth == value) return;
+                unboundedWidth = value;
+                InvalidateMeasure();
+            }
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            if (InternalChildren.Count == 0) return default;
+            var child = InternalChildren[0];
+            child.Measure(unboundedWidth ? new Size(double.PositiveInfinity, availableSize.Height) : availableSize);
+            double w = double.IsInfinity(availableSize.Width)
+                ? child.DesiredSize.Width
+                : Math.Min(availableSize.Width, child.DesiredSize.Width);
+            return new Size(w, child.DesiredSize.Height);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            if (InternalChildren.Count == 0) return finalSize;
+            var child = InternalChildren[0];
+            double w = unboundedWidth ? Math.Max(finalSize.Width, child.DesiredSize.Width) : finalSize.Width;
+            child.Arrange(new Rect(0, 0, w, finalSize.Height));
+            return finalSize;
+        }
     }
 
     private bool UseLightInkSurface =>
@@ -1070,7 +1310,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         double ratio = PositionXToRatio(x);
         var total = snapshot.EndTime - snapshot.StartTime;
         var preview = TimeSpan.FromTicks((long)Math.Round(total.Ticks * ratio));
-        progressHitArea.ToolTip = $"跳转到 {FormatDuration(preview)}";
+        progressHitArea.ToolTip = I18n.F("media.seek_to", FormatDuration(preview));
     }
 
     private void RenderScrubVisual(double ratio)
@@ -1183,37 +1423,33 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
 
     // --- Session Switcher & Context Menu ---
 
+    private void PopulateSources(ItemsControl host)
+    {
+        var pinned = snapshot.PinnedSessionKey;
+        var auto = new MenuItem { Header = I18n.T("media.auto_follow"), IsCheckable = true, IsChecked = pinned is null };
+        auto.Click += (_, _) => SessionSelected?.Invoke(null);
+        host.Items.Add(auto);
+        if (snapshot.Sessions.Count == 0) return;
+        host.Items.Add(new Separator());
+        foreach (var session in snapshot.Sessions)
+        {
+            var key = session.SessionKey;
+            var item = new MenuItem
+            {
+                Header = session.SourceDisplayName,
+                InputGestureText = session.PlaybackState == MediaPlaybackState.Playing ? I18n.T("media.playing") : "",
+                IsCheckable = true,
+                IsChecked = string.Equals(pinned, key, StringComparison.Ordinal)
+            };
+            item.Click += (_, _) => SessionSelected?.Invoke(key);
+            host.Items.Add(item);
+        }
+    }
+
     private void OpenSessionSwitcher(FrameworkElement anchor)
     {
         var menu = new ContextMenu();
-        var auto = new MenuItem
-        {
-            Header = "自动跟随当前播放",
-            IsCheckable = true,
-            IsChecked = snapshot.PinnedSessionKey is null
-        };
-        auto.Click += (_, _) => SessionSelected?.Invoke(null);
-        menu.Items.Add(auto);
-
-        if (snapshot.Sessions.Count > 0)
-        {
-            menu.Items.Add(new Separator());
-            foreach (var s in snapshot.Sessions)
-            {
-                var captured = s.SessionKey;
-                string badge = s.PlaybackState == MediaPlaybackState.Playing ? "▶ " : "";
-                var item = new MenuItem
-                {
-                    Header = $"{badge}{s.SourceDisplayName}",
-                    IsCheckable = true,
-                    IsChecked = string.Equals(snapshot.PinnedSessionKey, captured, StringComparison.Ordinal) ||
-                                (snapshot.PinnedSessionKey is null && s.IsActive)
-                };
-                item.Click += (_, _) => SessionSelected?.Invoke(captured);
-                menu.Items.Add(item);
-            }
-        }
-
+        PopulateSources(menu);
         menu.PlacementTarget = anchor;
         menu.Placement = PlacementMode.Bottom;
         menu.IsOpen = true;
@@ -1257,17 +1493,17 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
 
             var ink = SurfaceKit.Ink;
             strip.Children.Add(MakeMenuTransport(WrapVector(CreateFillPath("M4,4 H7 V20 H4 Z M8,12 L20,4 V20 Z", ink), 22),
-                "上一首", caps.CanPrevious, false, () => PreviousRequested?.Invoke()));
+                I18n.T("media.prev"), caps.CanPrevious, false, () => PreviousRequested?.Invoke()));
             strip.Children.Add(MakeMenuTransport(WrapVector(new System.Windows.Shapes.Path { Data = isPlaying ? PauseGeom : PlayGeom, Fill = SurfaceKit.ColorBrush(SurfaceKit.IsLight ? "#FFFFFFFF" : "#FF19191C") }, 24),
-                isPlaying ? "暂停" : "播放", caps.CanPlay || caps.CanPause || caps.CanTogglePlayPause, true, () => TogglePlayPauseRequested?.Invoke()));
+                isPlaying ? I18n.T("media.pause") : I18n.T("media.play"), caps.CanPlay || caps.CanPause || caps.CanTogglePlayPause, true, () => TogglePlayPauseRequested?.Invoke()));
             strip.Children.Add(MakeMenuTransport(WrapVector(CreateFillPath("M17,4 H20 V20 H17 Z M4,4 L16,12 L4,20 Z", ink), 22),
-                "下一首", caps.CanNext, false, () => NextRequested?.Invoke()));
+                I18n.T("media.next"), caps.CanNext, false, () => NextRequested?.Invoke()));
             AddControls(strip);
             menu.Items.Add(new Separator());
 
             var shuf = new MenuItem
             {
-                Header = "随机播放",
+                Header = I18n.T("media.shuffle"),
                 IsCheckable = true,
                 IsChecked = snapshot.IsShuffleActive == true,
                 IsEnabled = caps.CanShuffle
@@ -1275,9 +1511,8 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             shuf.Click += (_, _) => ShuffleToggleRequested?.Invoke();
             menu.Items.Add(shuf);
 
-            // Exclusive radio submenu for Repeat mode: 关闭 / 列表 / 单曲 (never mixed wording!)
             var curRep = snapshot.RepeatMode ?? MediaRepeatMode.None;
-            var repSub = new MenuItem { Header = "循环模式", IsEnabled = caps.CanRepeat };
+            var repSub = new MenuItem { Header = I18n.T("media.repeat"), IsEnabled = caps.CanRepeat };
             MenuItem MakeRepOption(string label, MediaRepeatMode target)
             {
                 var opt = new MenuItem
@@ -1293,9 +1528,9 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
                 };
                 return opt;
             }
-            repSub.Items.Add(MakeRepOption("关闭", MediaRepeatMode.None));
-            repSub.Items.Add(MakeRepOption("列表", MediaRepeatMode.List));
-            repSub.Items.Add(MakeRepOption("单曲", MediaRepeatMode.Track));
+            repSub.Items.Add(MakeRepOption(I18n.T("media.repeat_off"), MediaRepeatMode.None));
+            repSub.Items.Add(MakeRepOption(I18n.T("media.repeat_list"), MediaRepeatMode.List));
+            repSub.Items.Add(MakeRepOption(I18n.T("media.repeat_track"), MediaRepeatMode.Track));
             menu.Items.Add(repSub);
             AddLyricsMenu(menu);
         }
@@ -1303,25 +1538,9 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         if (snapshot.Sessions.Count > 0)
         {
             if (menu.Items.Count > 0) menu.Items.Add(new Separator());
-            string curApp = snapshot.HasSession ? snapshot.SourceDisplayName : "未播放";
-            var sources = new MenuItem { Header = "音源", InputGestureText = curApp, ToolTip = curApp.Length > 12 ? curApp : null };
-            var auto = new MenuItem { Header = "自动跟随", IsCheckable = true, IsChecked = snapshot.PinnedSessionKey is null };
-            auto.Click += (_, _) => SessionSelected?.Invoke(null);
-            sources.Items.Add(auto);
-            sources.Items.Add(new Separator());
-            foreach (var s in snapshot.Sessions)
-            {
-                var captured = s.SessionKey;
-                var si = new MenuItem
-                {
-                    Header = s.SourceDisplayName,
-                    InputGestureText = s.PlaybackState == MediaPlaybackState.Playing ? "播放中" : "",
-                    IsCheckable = true,
-                    IsChecked = string.Equals(snapshot.ActiveSessionKey, captured, StringComparison.Ordinal)
-                };
-                si.Click += (_, _) => SessionSelected?.Invoke(captured);
-                sources.Items.Add(si);
-            }
+            string curApp = snapshot.HasSession ? snapshot.SourceDisplayName : I18n.T("media.not_playing");
+            var sources = new MenuItem { Header = I18n.T("media.source_menu"), InputGestureText = curApp, ToolTip = curApp.Length > 12 ? curApp : null };
+            PopulateSources(sources);
             menu.Items.Add(sources);
         }
 
@@ -1338,7 +1557,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
                 Content = WrapVector(CreateStrokePath(volIconGeom, 1.7), 19),
                 Width = 26, Height = 26, Padding = new Thickness(0), Margin = new Thickness(0, 0, 6, 0),
                 Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-                ToolTip = audioSnapshot.IsMuted ? "取消静音" : "静音",
+                ToolTip = audioSnapshot.IsMuted ? I18n.T("media.unmute") : I18n.T("media.mute"),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 Style = (Style)Application.Current.FindResource("MediaCircle")
             };
@@ -1381,7 +1600,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             volRow.Children.Add(menuSlider);
             AddControls(volRow);
 
-            var mixer = new MenuItem { Header = "音量合成器…" };
+            var mixer = new MenuItem { Header = I18n.T("media.volume_mixer") };
             mixer.Click += (_, _) =>
             {
                 try { Process.Start(new ProcessStartInfo("ms-settings:apps-volume") { UseShellExecute = true }); }
@@ -1397,7 +1616,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             {
                 var reset = new MenuItem
                 {
-                    Header = "重置右栏位置",
+                    Header = I18n.T("media.reset_right_pos"),
                     IsEnabled = CanResetPositionProvider?.Invoke() ?? true
                 };
                 reset.Click += (_, _) => ResetPositionRequested.Invoke();
@@ -1405,7 +1624,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             }
             if (UndoPositionRequested is not null && (CanUndoPositionProvider?.Invoke() ?? false))
             {
-                var undo = new MenuItem { Header = "撤销上次位置调整", InputGestureText = "Ctrl+Z" };
+                var undo = new MenuItem { Header = I18n.T("media.undo_pos"), InputGestureText = "Ctrl+Z" };
                 undo.Click += (_, _) => UndoPositionRequested.Invoke();
                 menu.Items.Add(undo);
             }
@@ -1420,16 +1639,28 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         {
             if (scrubState == ScrubState.Dragging) CancelScrub(releaseCapture: true);
             if (isDraggingVolume) CancelVolumeDrag(releaseCapture: true);
-            ResetTitleMarquee();
+            StopAllMarquees();
         }
         SyncProgressTimer();
-        if (IsVisible && scrubState == ScrubState.Idle) UpdateProgressVisual(DateTime.UtcNow);
+        if (IsVisible && scrubState == ScrubState.Idle)
+        {
+            UpdateProgressVisual(DateTime.UtcNow);
+            if (showingLyric && titleMarqueeClock is null && artistMarqueeClock is null)
+                ScheduleLyricAutoScroll(currentLineDurationMs);
+        }
     }
 
     private void SyncProgressTimer()
     {
-        bool known = snapshot.HasSession && snapshot.EndTime > snapshot.StartTime;
+        bool hasReal = HasRealSmtcTimeline;
+        bool hasEst = !hasReal && HasEstimatedTimeline();
+        bool known = hasReal || hasEst;
         progressArea.Visibility = known ? Visibility.Visible : Visibility.Collapsed;
+        if (hasEst)
+        {
+            progressHitArea.Cursor = Cursors.Arrow;
+            progressHitArea.ToolTip = I18n.T("media.seek_estimated_tip");
+        }
         var interval = TimeSpan.FromMilliseconds(showLyrics && lyrics.Length > 0 ? 150 : 1000);
         if (progressTimer.Interval != interval) progressTimer.Interval = interval;
         progressTimer.IsEnabled = timerEnabled && IsVisible && known &&
@@ -1439,26 +1670,50 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
     internal void UpdateProgressVisual(DateTime utcNow)
     {
         if (!snapshot.HasSession || scrubState != ScrubState.Idle) return;
-        var total = snapshot.EndTime - snapshot.StartTime;
-        if (total <= TimeSpan.Zero)
+
+        TimeSpan total;
+        TimeSpan effectivePos;
+
+        if (HasRealSmtcTimeline)
         {
+            usingEstimatedClock = false;
+            total = snapshot.EndTime - snapshot.StartTime;
+            if (optimisticSeekPos is { } opt && utcNow <= optimisticUntilUtc &&
+                string.Equals(snapshot.ActiveSessionKey, optimisticSessionKey, StringComparison.Ordinal) &&
+                string.Equals(snapshot.TrackKey, optimisticTrackKey, StringComparison.Ordinal))
+            {
+                effectivePos = opt - snapshot.StartTime;
+            }
+            else
+            {
+                optimisticSeekPos = null;
+                effectivePos = snapshot.EstimatePosition(utcNow) - snapshot.StartTime;
+            }
+        }
+        else if (HasEstimatedTimeline())
+        {
+            usingEstimatedClock = true;
+            optimisticSeekPos = null;
+            total = GetEstimatedTotalDuration();
+            effectivePos = EstimateLocalClockPosition(utcNow, total);
+        }
+        else
+        {
+            usingEstimatedClock = false;
+            optimisticSeekPos = null;
+            if (showingLyric) DisplayLine(TimeSpan.MinValue);
             elapsedText.Text = "00:00";
             durationText.Text = "--:--";
             progressFill.Width = 0;
             return;
         }
 
-        TimeSpan effectivePos;
-        if (optimisticSeekPos is { } opt && utcNow <= optimisticUntilUtc &&
-            string.Equals(snapshot.ActiveSessionKey, optimisticSessionKey, StringComparison.Ordinal) &&
-            string.Equals(snapshot.TrackKey, optimisticTrackKey, StringComparison.Ordinal))
+        if (total <= TimeSpan.Zero)
         {
-            effectivePos = opt - snapshot.StartTime;
-        }
-        else
-        {
-            optimisticSeekPos = null;
-            effectivePos = snapshot.EstimatePosition(utcNow) - snapshot.StartTime;
+            elapsedText.Text = "00:00";
+            durationText.Text = "--:--";
+            progressFill.Width = 0;
+            return;
         }
 
         if (effectivePos < TimeSpan.Zero) effectivePos = TimeSpan.Zero;
@@ -1597,6 +1852,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
 
     public void Dispose()
     {
+        StopAllMarquees();
         StopLyrics();
         IsVisibleChanged -= OnVisibilityChanged;
         progressTimer.Stop();

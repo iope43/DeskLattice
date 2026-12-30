@@ -1,11 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Version>0.2.0-preview.2</Version>
+    <Version>0.2.0-preview.21</Version>
     <AssemblyName>DeskLattice</AssemblyName>
     <RootNamespace>DeskFlow</RootNamespace>
     <Product>DeskLattice</Product>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
@@ -15,6 +16,8 @@
     <ApplicationIcon>DeskFlow.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Services/CityPoints.csv" LogicalName="CityPoints.csv" />
+    <EmbeddedResource Include="Locales\*.json" LogicalName="Locales.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="DeskFlow.Checks" />
     <Using Include="System" />
     <Using Include="System.Collections.Generic" />

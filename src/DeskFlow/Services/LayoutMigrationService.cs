@@ -17,6 +17,10 @@ internal static class LayoutMigrationService
         doc.Stage.Weather ??= new();
         doc.Inbox ??= [];
         doc.RecentItems ??= [];
+        doc.CategoryRules ??= [];
+        doc.SuggestedKeys ??= [];
+        doc.HiddenSuggestions ??= [];
+        doc.LaunchHistory ??= [];
         doc.Items ??= [];
         doc.Fences ??= [];
         doc.Bundles ??= [];
@@ -139,6 +143,8 @@ internal static class LayoutMigrationService
             changed = true;
         }
 
+        if (doc.RecommendFavorites && activeItemIds.Count > 0)
+            return SmartDesktop.Recommend(doc, activeItemIds, DateTime.UtcNow) || changed;
         if (!doc.Stage.FavoritesInitialized && activeItemIds.Count > 0)
         {
             var favs = new List<FavoriteRef>();

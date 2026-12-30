@@ -12,7 +12,7 @@ internal sealed class InboxToastWindow : Flyout
     private readonly bool toast;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(9) };
 
-    internal InboxToastWindow(App app, bool automatic) : base(410, "收件箱")
+    internal InboxToastWindow(App app, bool automatic) : base(420, I18n.T("inbox.title"))
     {
         this.app = app;
         toast = automatic;
@@ -35,9 +35,9 @@ internal sealed class InboxToastWindow : Flyout
         Panel.Children.Clear();
         var ids = app.Document.Inbox.Where(app.Active.ContainsKey).Reverse().ToArray();
         if (ids.Length == 0 && IsVisible) { Close(); return; }
-        Heading(ids.Length > 0 ? $"收件箱   {ids.Length}" : "收件箱");
+        Heading(ids.Length > 0 ? $"{I18n.T("inbox.title")}   {ids.Length}" : I18n.T("inbox.title"));
         var stack = new StackPanel();
-        if (ids.Length == 0) stack.Children.Add(Text("暂无新项目", 13, Muted));
+        if (ids.Length == 0) stack.Children.Add(Text(I18n.T("inbox.empty"), 13, Muted));
         foreach (var id in ids.Take(toast ? 2 : int.MaxValue))
         {
             var item = app.Document.Items[id];
@@ -52,11 +52,11 @@ internal sealed class InboxToastWindow : Flyout
             var top = new DockPanel();
             top.Children.Add(image);
             top.Children.Add(title);
-            var choice = Button("归入 " + suggestion.Title, () => app.Change(ed => ed.Place(id, suggestion)), true);
+            var choice = Button(I18n.F("inbox.move_to", I18n.CategoryTitle(suggestion)), () => app.Change(ed => ed.Place(id, suggestion)), true);
             var actions = Row(choice);
             if (games.FirstOrDefault() is { } match && RuleEngine.MatchesGame(app.Document.Items[match.PrimaryItemId], item))
             {
-                var bind = Button("绑定 " + app.Document.Items[match.PrimaryItemId].DisplayName, () => app.Change(ed => ed.Attach(match, id)));
+                var bind = Button(I18n.F("inbox.bind_to", app.Document.Items[match.PrimaryItemId].DisplayName), () => app.Change(ed => ed.Attach(match, id)));
                 bind.MaxWidth = 170;
                 bind.ToolTip = app.Document.Items[match.PrimaryItemId].DisplayName;
                 actions.Children.Add(bind);
@@ -64,9 +64,9 @@ internal sealed class InboxToastWindow : Flyout
             var more = Button("···", () => { });
             more.ContextMenu = new ContextMenu();
             foreach (var f in app.Document.Fences)
-                more.ContextMenu.Items.Add(Command("归入 " + f.Title, () => app.Change(ed => ed.Place(id, f))));
+                more.ContextMenu.Items.Add(Command(I18n.F("inbox.move_to", I18n.CategoryTitle(f)), () => app.Change(ed => ed.Place(id, f))));
             foreach (var b in games)
-                more.ContextMenu.Items.Add(Command("绑定 " + app.Document.Items[b.PrimaryItemId].DisplayName, () => app.Change(ed => ed.Attach(b, id))));
+                more.ContextMenu.Items.Add(Command(I18n.F("inbox.bind_to", app.Document.Items[b.PrimaryItemId].DisplayName), () => app.Change(ed => ed.Attach(b, id))));
             more.Click += (_, _) => { timer.Stop(); more.ContextMenu.PlacementTarget = more; more.ContextMenu.IsOpen = true; };
             actions.Children.Add(more);
             stack.Children.Add(top);
@@ -74,8 +74,8 @@ internal sealed class InboxToastWindow : Flyout
         }
         Panel.Children.Add(Scroll(stack, 330));
         if (ids.Length > 1)
-            Panel.Children.Add(Line(Button("全部确认", () => app.Change(_ => app.Document.Inbox.Clear())),
-                toast ? Button("查看全部", () => app.OpenInbox()) : new Border()));
+            Panel.Children.Add(Line(Button(I18n.T("inbox.confirm_all"), () => app.Change(_ => app.Document.Inbox.Clear())),
+                toast ? Button(I18n.T("inbox.view_all"), () => app.OpenInbox()) : new Border()));
     }
 
     private static MenuItem Command(string title, Action action)

@@ -38,7 +38,7 @@ internal static class LayoutStore
         }
         if (File.Exists(layoutPath) || File.Exists(backup))
             throw new InvalidDataException("布局及备份无法读取，已保留原文件。");
-        var fresh = new LayoutDocument();
+        var fresh = new LayoutDocument { SmartGrouping = true, RecommendFavorites = true, PreviewPending = true };
         LayoutMigrationService.EnsureCollections(fresh);
         migration = new(false, null);
         return fresh;

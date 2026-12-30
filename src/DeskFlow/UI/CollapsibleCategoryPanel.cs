@@ -234,16 +234,18 @@ internal sealed class CollapsibleCategoryPanel : Grid
         catIcon.Margin = new Thickness(0, 0, 9, 0);
         DockPanel.SetDock(catIcon, Dock.Left);
         leftStack.Children.Add(catIcon);
+        string catTitle = I18n.CategoryTitle(fence);
         leftStack.Children.Add(new TextBlock
         {
-            Text = fence.Title,
+            Text = catTitle,
             FontFamily = TileVisuals.StageTextFont,
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = TileVisuals.DynamicPrimaryInk(),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Effect = TileVisuals.CardLabelShadow()
+            Effect = TileVisuals.CardLabelShadow(),
+            ToolTip = catTitle
         });
         dock.Children.Add(leftStack);
 
@@ -347,7 +349,7 @@ internal sealed class CollapsibleCategoryPanel : Grid
 
             dockBar.Children.Add(new TextBlock
             {
-                Text = fence.Title,
+                Text = I18n.CategoryTitle(fence),
                 FontFamily = TileVisuals.StageTextFont,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
@@ -395,7 +397,8 @@ internal sealed class CollapsibleCategoryPanel : Grid
         foreach (var bid in fence.OrderedBundleIds)
         {
             if (!doc.Bundles.TryGetValue(bid, out var bundle)) continue;
-            var companions = bundle.CompanionItemIds.Where(activeIds.Contains).ToList();
+            var companions = (bundle.Mode == "paired" ? LayoutEditor.OrderedTools(bundle) : bundle.CompanionItemIds)
+                .Where(activeIds.Contains).ToList();
             string main = bundle.PrimaryItemId;
 
             if (bundle.Mode == "suite")
@@ -421,7 +424,7 @@ internal sealed class CollapsibleCategoryPanel : Grid
         {
             tiles.Children.Add(new TextBlock
             {
-                Text = "暂无项目",
+                Text = I18n.T("app.none_items"),
                 FontFamily = TileVisuals.StageTextFont,
                 FontSize = 12,
                 Foreground = TileVisuals.DynamicMutedInk(),
@@ -554,14 +557,15 @@ internal sealed class CollapsibleCategoryPanel : Grid
         var thumb = TileVisuals.CreateSuiteThumbnail(tasks, 40);
         thumb.Margin = new Thickness(0, 4, 0, 4);
         stack.Children.Add(thumb);
-        stack.Children.Add(TileVisuals.CreateIconLabel(bundle.Title ?? fence.Title, 11.5, 68, maxLines: 2, forCard: true));
+        string suiteName = bundle.Title ?? I18n.CategoryTitle(fence);
+        stack.Children.Add(TileVisuals.CreateIconLabel(suiteName, 11.5, 68, maxLines: 2, forCard: true));
 
         var tile = new Border
         {
             Child = stack,
             CornerRadius = new CornerRadius(9),
             Margin = new Thickness(2, 2, 2, 2),
-            ToolTip = $"{bundle.Title ?? fence.Title}（{memberIds.Count} 项）",
+            ToolTip = I18n.F("stage.suite_count", suiteName, memberIds.Count),
             Cursor = Cursors.Hand,
             AllowDrop = true
         };
@@ -602,6 +606,7 @@ internal sealed class CollapsibleCategoryPanel : Grid
             var mini = new Border
             {
                 Child = TileVisuals.CreateAsyncIcon(cTask, 20),
+                Opacity = bundle.LaunchChain.Any(s => s.ItemId == cid) ? 1 : .55,
                 Padding = new Thickness(3),
                 Margin = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
@@ -632,7 +637,7 @@ internal sealed class CollapsibleCategoryPanel : Grid
             Margin = new Thickness(2, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent,
-            ToolTip = "联动启动",
+            ToolTip = I18n.T("stage.pair_launch"),
             Visibility = Visibility.Hidden,
             Cursor = Cursors.Hand
         };
@@ -749,7 +754,7 @@ internal sealed class CollapsibleCategoryPanel : Grid
         };
     }
 
-    private ContextMenu BuildItemMenu(FenceRecord fence, string id, BundleRecord? bundle, bool isDock)
+    internal ContextMenu BuildItemMenu(FenceRecord fence, string id, BundleRecord? bundle, bool isDock)
     {
         var menu = new ContextMenu();
         var item = doc.Items[id];
@@ -757,51 +762,52 @@ internal sealed class CollapsibleCategoryPanel : Grid
 
         if (!isSuite)
         {
-            var open = new MenuItem { Header = "打开" };
+            var open = new MenuItem { Header = I18n.T("app.open") };
             open.Click += (_, _) => app!.Launch(id);
             menu.Items.Add(open);
         }
 
         if (bundle is { Mode: "paired", LaunchChain.Count: > 0 } && bundle.PrimaryItemId == id)
         {
-            var chain = new MenuItem { Header = "⚡ 联动启动" };
+            var chain = new MenuItem { Header = I18n.T("stage.pair_launch_icon") };
             chain.Click += (_, _) => app!.Launch(id, chain: true);
             menu.Items.Add(chain);
 
-            var editChain = new MenuItem { Header = "编辑联动启动…" };
+            var editChain = new MenuItem { Header = I18n.T("menu.edit_chain") };
             editChain.Click += (_, _) => { if (EditorDialog.Chain(doc, bundle)) app!.RefreshItems(); };
             menu.Items.Add(editChain);
         }
 
-        // Add to Center "常用" (shared reference, never changes category)
-        string favType = bundle is { Mode: "suite" or "paired" } && bundle.PrimaryItemId == id ? "bundle" : "item";
+        string favType = isSuite || (bundle is { Mode: "paired" } && bundle.PrimaryItemId == id) ? "bundle" : "item";
         string favId = favType == "bundle" ? bundle!.Id : id;
-        if (!FavoritesService.Contains(doc, favType, favId))
+        if (!FavoritesService.Represents(doc, favType, favId))
         {
-            var pinFav = new MenuItem { Header = "添加到「常用」" };
+            var pinFav = new MenuItem { Header = I18n.T("menu.add_to_favorites") };
             pinFav.Click += (_, _) => app!.AddFavorite(favType, favId);
             menu.Items.Add(pinFav);
         }
 
-        menu.Items.Add(new Separator());
-
-        // Pairing & Suite management
-        if (fence.Id == "game" && !isDock && bundle is not null && bundle.Mode != "suite")
+        int actions = menu.Items.Count;
+        bool companion = bundle is { Mode: "paired" } && bundle.PrimaryItemId != id && bundle.CompanionItemIds.Contains(id);
+        if (!isDock && bundle is not null && !isSuite && (fence.Id == "game" || bundle.Mode == "paired"))
         {
             if (bundle.PrimaryItemId == id)
             {
-                var pair = new MenuItem { Header = "添加配套工具…" };
-                pair.Click += (_, _) =>
-                {
-                    var picked = EditorDialog.Pick(app!, $"为「{item.DisplayName}」选择配套工具",
-                        app!.Active.Keys.Where(x => x != id && !bundle.CompanionItemIds.Contains(x)));
-                    if (picked.Count > 0) app.Change(ed => { foreach (var p in picked) ed.Attach(bundle, p); });
-                };
+                var pair = new MenuItem { Header = I18n.T("menu.add_companion") };
+                pair.Click += (_, _) => app!.PickCompanions(bundle);
                 menu.Items.Add(pair);
+                var detach = new MenuItem { Header = I18n.T("menu.detach_companion") };
+                foreach (var tool in LayoutEditor.OrderedTools(bundle).Where(doc.Items.ContainsKey))
+                {
+                    var choice = new MenuItem { Header = doc.Items[tool].DisplayName };
+                    choice.Click += (_, _) => app!.Change(ed => ed.Detach(bundle, tool));
+                    detach.Items.Add(choice);
+                }
+                if (detach.HasItems) menu.Items.Add(detach);
             }
             else if (bundle.CompanionItemIds.Contains(id))
             {
-                var unpair = new MenuItem { Header = "解除配套" };
+                var unpair = new MenuItem { Header = I18n.T("menu.detach_companion") };
                 unpair.Click += (_, _) => app!.Change(ed => ed.Detach(bundle, id));
                 menu.Items.Add(unpair);
             }
@@ -809,54 +815,59 @@ internal sealed class CollapsibleCategoryPanel : Grid
 
         if (isSuite && bundle is not null)
         {
-            var addMember = new MenuItem { Header = "添加套件成员…" };
+            var addMember = new MenuItem { Header = I18n.T("menu.add_member") };
             addMember.Click += (_, _) =>
             {
                 var existing = LayoutEditor.Members(bundle).ToHashSet();
-                var picked = EditorDialog.Pick(app!, "添加套件成员", app!.Active.Keys.Where(x => !existing.Contains(x)));
+                var picked = EditorDialog.Pick(app!, I18n.T("dialog.add_suite_members"), app!.Active.Keys.Where(x => !existing.Contains(x)));
                 if (picked.Count > 0) app.Change(ed => { foreach (var p in picked) ed.Attach(bundle, p); });
             };
             menu.Items.Add(addMember);
 
-            var dissolve = new MenuItem { Header = "解散套件" };
+            var dissolve = new MenuItem { Header = I18n.T("menu.dissolve_suite") };
             dissolve.Click += (_, _) => app!.Change(ed => ed.Dissolve(bundle));
             menu.Items.Add(dissolve);
         }
         else if (!isDock && bundle is not null && bundle.Mode == "single")
         {
-            var group = new MenuItem { Header = "组建为套件…" };
+            var group = new MenuItem { Header = I18n.T("menu.group_suite") };
             group.Click += (_, _) =>
             {
-                var picked = EditorDialog.Pick(app!, "选择合并到同一套件的图标", app!.Active.Keys.Where(x => x != id));
+                var picked = EditorDialog.Pick(app!, I18n.T("dialog.pick_suite_members"), app!.Active.Keys.Where(x => x != id));
                 if (picked.Count == 0) return;
-                if (EditorDialog.NameOf("套件名称", DisplayNames.Short(item)) is { } name)
+                if (EditorDialog.NameOf(I18n.T("dialog.suite_name"), DisplayNames.Short(item)) is { } name)
                     app.Change(ed => ed.Group(bundle, name, picked));
             };
             menu.Items.Add(group);
         }
 
-        // Move to category submenu
-        var moveMenu = new MenuItem { Header = "移至分类" };
+        var moveMenu = new MenuItem { Header = companion ? I18n.T("menu.place_also_to") : I18n.T("menu.move_to_category") };
         foreach (var target in doc.Fences.Where(f => f != fence))
         {
             var dest = target;
-            var mi = new MenuItem { Header = dest.Title };
-            mi.Click += (_, _) => app!.Change(ed => ed.Place(id, dest));
+            var mi = new MenuItem { Header = I18n.CategoryTitle(dest) };
+            mi.Click += (_, _) => app!.Change(ed =>
+            {
+                if (isSuite) ed.Move(bundle!, dest);
+                else ed.Place(id, dest);
+                if (doc.SmartGrouping && bundle?.Mode=="single") doc.CategoryRules[SmartDesktop.RuleKey(item)]=dest.Id;
+            });
             moveMenu.Items.Add(mi);
         }
         if (moveMenu.Items.Count > 0) menu.Items.Add(moveMenu);
 
-        if (fence.Id == "game")
+        if (fence.Id == "game" && (isDock || bundle?.Mode == "single"))
         {
-            var dockItem = new MenuItem { Header = isDock ? "移出游戏底座" : "移入游戏底座" };
+            var dockItem = new MenuItem { Header = isDock ? I18n.T("menu.undock_game") : I18n.T("menu.dock_game") };
             dockItem.Click += (_, _) => app!.Change(ed => { if (isDock) ed.Place(id, fence); else ed.Dock(id); });
             menu.Items.Add(dockItem);
         }
 
-        if (item.IsExternal)
+        if (actions > 0 && menu.Items.Count > actions) menu.Items.Insert(actions, new Separator());
+        if (item.IsExternal && !isSuite)
         {
-            menu.Items.Add(new Separator());
-            var forget = new MenuItem { Header = "移除此外部项" };
+            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+            var forget = new MenuItem { Header = I18n.T("menu.remove_external") };
             forget.Click += (_, _) => app!.ForgetExternal(id);
             menu.Items.Add(forget);
         }
@@ -864,30 +875,30 @@ internal sealed class CollapsibleCategoryPanel : Grid
         return menu;
     }
 
-    private ContextMenu BuildCategoryMenu(FenceRecord fence)
+    internal ContextMenu BuildCategoryMenu(FenceRecord fence)
     {
         var menu = new ContextMenu();
-        var rename = new MenuItem { Header = "重命名分类…" };
+        var rename = new MenuItem { Header = I18n.T("menu.rename_category") };
         rename.Click += (_, _) =>
         {
-            if (EditorDialog.NameOf("重命名分类", fence.Title) is { } name)
+            if (EditorDialog.NameOf(I18n.T("dialog.rename_category_title"), I18n.CategoryTitle(fence)) is { } name)
                 app!.Change(_ => fence.Title = name);
         };
         menu.Items.Add(rename);
 
-        var add = new MenuItem { Header = "新建分类…" };
+        var add = new MenuItem { Header = I18n.T("tray.new_category") };
         add.Click += (_, _) => app!.AddFence();
         menu.Items.Add(add);
 
         if (doc.Fences.Count > 1)
         {
-            var del = new MenuItem { Header = "删除此分类…" };
+            var del = new MenuItem { Header = I18n.T("menu.delete_category") };
             del.Click += (_, _) => app!.RemoveFenceByRecord(fence);
             menu.Items.Add(del);
         }
 
         menu.Items.Add(new Separator());
-        var settings = new MenuItem { Header = "设置…" };
+        var settings = new MenuItem { Header = I18n.T("tray.settings") };
         settings.Click += (_, _) => app!.OpenSettings();
         menu.Items.Add(settings);
         return menu;

@@ -26,6 +26,43 @@ internal static class StageVisualChecks
             doc.Stage.LeftRailSlots.Add(new RailSlotRef { TargetId = item.Id });
         }
         var center = new CenterStageWindow(app, () => { });
+        foreach (var (size, width) in new[] { (38, 82), (34, 64), (28, 54) })
+        foreach (int count in new[] { 1, 2, 3, 4, 6 })
+        {
+            var ids = doc.Items.Keys.Take(count + 1).ToList();
+            var pair = new BundleRecord { Mode = "paired", PrimaryItemId = ids[0], CompanionItemIds = ids.Skip(1).ToList() };
+            var fav = new ResolvedFavorite(new FavoriteRef(), "test", "Game", ids[0], pair, ids);
+            var icons = ids.ToDictionary(id => id, id => Task.FromResult<BitmapSource?>(null));
+            var row = (StackPanel)TileVisuals.FavoriteIcons(fav, size, width, icons, id => id, _ => { });
+            row.Measure(new Size(width, size + 6));
+            row.Arrange(new Rect(0, 0, width, size + 6));
+            var main = (Grid)row.Children[0];
+            var column = (System.Windows.Controls.Primitives.UniformGrid)row.Children[2];
+            check(main.TranslatePoint(new Point(main.ActualWidth, 0), row).X < column.TranslatePoint(new Point(), row).X &&
+                row.ActualWidth <= width && column.ActualHeight <= size + 6 && column.Children.Count == Math.Min(count, 4) &&
+                ((Border)column.Children[Math.Min(2, count - 1)]).ToolTip?.ToString() == ids[Math.Min(3, count)] &&
+                (count <= 4 || ((Border)column.Children[3]).ToolTip?.ToString() == "更多配套工具") &&
+                ((Border)column.Children[0]).ToolTip?.ToString() == ids[1],
+                $"favorites {size} DIP: {count} tools stay clear of game icon");
+        }
+        var sample = new LayoutDocument();
+        RuleEngine.EnsureFences(sample);
+        var editor = new LayoutEditor(sample);
+        var game = new BundleRecord { PrimaryItemId = "main" };
+        sample.Bundles.Add(game.Id, game);
+        editor.Games!.OrderedBundleIds.Add(game.Id);
+        foreach (var id in new[] { "main", "a", "b", "c" })
+            sample.Items[id] = new ItemRecord { Id = id, DisplayName = id };
+        sample.Stage.Favorites.Add(new FavoriteRef { RefId = "main" });
+        var active = sample.Items.Keys.ToHashSet();
+        ResolvedFavorite Favorite() => FavoritesService.ResolveLive(sample, active).Single();
+        foreach (var id in new[] { "a", "b", "c" }) editor.Attach(game, id);
+        check(Favorite().Bundle == game && Favorite().LiveMemberIds.Contains("c"), "third game tool reaches favorites");
+        game.LaunchChain.Reverse();
+        check(LayoutEditor.OrderedTools(Favorite().Bundle!).SequenceEqual(new[] { "c", "b", "a" }), "shared launch order");
+        editor.Detach(Favorite().Bundle!, "c");
+        check(!game.CompanionItemIds.Contains("c") && !game.LaunchChain.Any(s => s.ItemId == "c"),
+            "detach from favorite updates game and launch chain");
         var rail = new ShortcutRailWindow(app, () => { });
         var right = new RightStageWindow(app, () => { });
         doc.Settings.BoxOpacity = 0;
@@ -151,6 +188,41 @@ internal static class StageVisualChecks
                 $"m5-5 {w}x{h} active-player+expanded-category right gap alpha==0");
         }
 
+        typeof(DeskFlow.App).GetField("centerWindow", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(app, center);
+        doc.Stage.Sidebar = true;
+        doc.Stage.Favorites = doc.Items.Keys.Take(12).Select(id => new FavoriteRef { RefId = id }).ToList();
+        foreach (var (sw,sh) in new[] { (1707,1019), (1366,728), (781,399) })
+        {
+            var sidePlan = RightStageWindow.SidebarLayout(ResponsiveLayoutEngine.Compute(sw,sh));
+            center.Place(sidePlan.Center);
+            right.Place(sidePlan.Right);
+            right.RenderCategories(sidePlan.Right, app.Images);
+            var sidebar = (Grid)right.Content;
+            Draw(sidebar, sidePlan.Right.Bounds);
+            var launcher = (Grid)sidebar.Children[^1];
+            var tabs = (WrapPanel)launcher.Children[1];
+            var grid = (WrapPanel)((ScrollViewer)launcher.Children[2]).Content;
+            var box = (TextBox)((Grid)((Border)launcher.Children[0]).Child).Children[2];
+            check(sidePlan.Center.Bounds.Right < sidePlan.Right.Bounds.Left &&
+                ((Grid)center.Content).Children[1].Visibility == Visibility.Collapsed &&
+                grid.Children.Count == 12 && grid.Children[3].TranslatePoint(new Point(), grid).Y == 0 &&
+                grid.Children[4].TranslatePoint(new Point(), grid).Y > 0 && tabs.Children.Count == doc.Fences.Count+1,
+                $"sidebar {sw}: clock clear and four columns");
+            check(Grid.GetRow(tabs) == 1 && launcher.Children.Count == 3, "sidebar find field above tabs");
+            box.Text = "应用程序示例 29";
+            check(grid.Children.Count == 1, "sidebar searches all items");
+            box.Clear();
+            check(grid.Children.Count == 12, "sidebar restores favorites after search");
+            tabs.Children[1].RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+            check(grid.Children[0] is TextBlock, "empty category replaces favorites");
+            tabs.Children[0].RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+            check(grid.Children.Count == 12, "sidebar restores favorites after changing tabs");
+        }
+        doc.Stage.Sidebar = false;
         // SettingsWindow 6-page layout verification (zero negative/overflow sizes)
         var settingsWin = new SettingsWindow(app);
         var settingsRoot = (FrameworkElement)settingsWin.Content;

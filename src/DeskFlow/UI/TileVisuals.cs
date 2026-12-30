@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -255,6 +256,78 @@ internal static class TileVisuals
         var brush = new SolidColorBrush(Color.FromArgb(a, Palette.GlassEnd.R, Palette.GlassEnd.G, Palette.GlassEnd.B));
         brush.Freeze();
         return brush;
+    }
+
+    internal static FrameworkElement FavoriteIcons(ResolvedFavorite entry, double size, double width,
+        IReadOnlyDictionary<string, Task<BitmapSource?>> images, Func<string, string> name, Action<string> launch)
+    {
+        images.TryGetValue(entry.PrimaryItemId, out var primary);
+        var ids = entry.Bundle?.Mode == "paired" ? LayoutEditor.OrderedTools(entry.Bundle)
+            .Where(id => id != entry.PrimaryItemId && entry.LiveMemberIds.Contains(id)).ToArray() : [];
+        if (ids.Length == 0) return CreateAsyncIcon(primary, size);
+
+        // Keep the two-row tool area inside the tile even on compact layouts.
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true };
+        double mini = Math.Min(20, Math.Floor((size + 4) / 2));
+        int columns = ids.Length > 2 ? 2 : 1;
+        if (columns == 2) mini = Math.Clamp(Math.Floor((width - size - 7) / 2), 12, mini);
+        double toolsWidth = columns * mini + (columns - 1) * 2;
+        double gap = Math.Clamp(Math.Floor((width - size - toolsWidth - 1) / 2), 2, 5);
+        double main = Math.Min(size, Math.Max(1, width - toolsWidth - 2 * gap - 1));
+        row.Children.Add(CreateAsyncIcon(primary, main));
+        row.Children.Add(new Border
+        {
+            Width = 1, Height = main * .8, Background = CardBorderBrush,
+            Margin = new Thickness(gap, 0, gap, 0), VerticalAlignment = VerticalAlignment.Center
+        });
+        var column = new UniformGrid { Rows = Math.Min(2, ids.Length), Columns = columns,
+            VerticalAlignment = VerticalAlignment.Center, Width = toolsWidth,
+            Height = ids.Length == 1 ? mini : 2 * mini + 2 };
+        int visible = ids.Length > 4 ? 3 : ids.Length;
+        foreach (var id in ids.Take(visible))
+        {
+            images.TryGetValue(id, out var image);
+            bool linked = entry.Bundle!.LaunchChain.Any(step => step.ItemId == id);
+            var button = new Border
+            {
+                Child = CreateAsyncIcon(image, mini), ToolTip = name(id), Cursor = Cursors.Hand,
+                Background = Brushes.Transparent, CornerRadius = new CornerRadius(4),
+                Opacity = linked ? 1 : .55
+            };
+            button.MouseEnter += (_, _) => button.Background = TileHoverBg;
+            button.MouseLeave += (_, _) => button.Background = Brushes.Transparent;
+            button.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                if (e.ClickCount == 2) launch(id);
+            };
+            column.Children.Add(button);
+        }
+        if (visible < ids.Length)
+        {
+            var more = new ContextMenu();
+            foreach (var id in ids.Skip(visible))
+            {
+                images.TryGetValue(id, out var image);
+                var item = new MenuItem { Header = name(id), Icon = CreateAsyncIcon(image, 20) };
+                item.Click += (_, _) => launch(id);
+                more.Items.Add(item);
+            }
+            var overflow = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand,
+                ToolTip = "更多配套工具", Child = new Viewbox { StretchDirection = StretchDirection.DownOnly,
+                    Child = CreateIconLabel("+" + (ids.Length - visible), 11, 48, 1, true) } };
+            overflow.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                more.PlacementTarget = overflow;
+                more.Placement = PlacementMode.Bottom;
+                more.IsOpen = true;
+            };
+            column.Children.Add(overflow);
+        }
+        row.Children.Add(column);
+        return row;
     }
 
     internal static Grid CreateAsyncIcon(Task<BitmapSource?>? iconTask, double size)

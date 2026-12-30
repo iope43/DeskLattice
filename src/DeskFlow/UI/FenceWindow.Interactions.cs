@@ -30,50 +30,51 @@ public partial class FenceWindow
     private ContextMenu BuildHeaderMenu()
     {
         var m = new ContextMenu();
-        m.Items.Add(ActionItem("速启", Desk.ShowSearch));
-        m.Items.Add(ActionItem("收件箱", () => Desk.OpenInbox()));
-        m.Items.Add(ActionItem("桌面体检", Desk.Audit));
+        m.Items.Add(ActionItem(I18n.T("tray.search"), Desk.ShowSearch));
+        m.Items.Add(ActionItem(I18n.T("tray.inbox"), () => Desk.OpenInbox()));
+        m.Items.Add(ActionItem(I18n.T("audit.title"), Desk.Audit));
         m.Items.Add(new Separator());
         m.Items.Add(BuildProfilesSubmenu());
-        m.Items.Add(ActionItem("新建分区…", Desk.AddFence));
-        m.Items.Add(ActionItem("重命名…", () =>
+        m.Items.Add(ActionItem(I18n.T("menu.new_fence"), Desk.AddFence));
+        m.Items.Add(ActionItem(I18n.T("menu.rename_ellipsis"), () =>
         {
-            if (EditorDialog.NameOf("重命名分区", fence.Title) is { } title)
+            if (EditorDialog.NameOf(I18n.T("dialog.rename_fence_title"), I18n.CategoryTitle(fence)) is { } title)
                 Desk.Change(_ => fence.Title = title);
         }));
-        if (layout.Fences.Count > 1) m.Items.Add(ActionItem("删除分区…", () => Desk.RemoveFence(fence, this)));
+        if (layout.Fences.Count > 1) m.Items.Add(ActionItem(I18n.T("menu.delete_fence"), () => Desk.RemoveFence(fence, this)));
         m.Items.Add(new Separator());
-        m.Items.Add(ActionItem("设置…", Desk.OpenSettings));
-        m.Items.Add(ActionItem(Desk.IsTakeoverActive ? "还原原生桌面图标" : "隐藏原生桌面图标",
+        m.Items.Add(ActionItem(I18n.T("tray.settings"), Desk.OpenSettings));
+        m.Items.Add(ActionItem(Desk.IsTakeoverActive ? I18n.T("menu.restore_native_icons") : I18n.T("settings.hide_native"),
             () => Desk.SetNative(!Desk.IsTakeoverActive)));
-        var more = new MenuItem { Header = "桌面" };
-        more.Items.Add(ActionItem("重新扫描", () => _ = Desk.Rescan()));
-        more.Items.Add(ActionItem("上下留白重置", Desk.ResetPositions));
-        more.Items.Add(ActionItem(layout.Settings.HostMode == HostMode.DesktopZOrder ? "取消贴底" : "桌面贴底",
+        var more = new MenuItem { Header = I18n.T("menu.desktop_submenu") };
+        more.Items.Add(ActionItem(I18n.T("menu.rescan"), () => _ = Desk.Rescan()));
+        more.Items.Add(ActionItem(I18n.T("tray.reset_fence_pos"), Desk.ResetPositions));
+        more.Items.Add(ActionItem(layout.Settings.HostMode == HostMode.DesktopZOrder ? I18n.T("menu.cancel_bottom") : I18n.T("tray.desktop_bottom"),
             () => Desk.SetMode(layout.Settings.HostMode != HostMode.DesktopZOrder)));
-        more.Items.Add(ActionItem(layout.Settings.ShowBorders ? "隐藏边框" : "显示边框",
+        more.Items.Add(ActionItem(layout.Settings.ShowBorders ? I18n.T("menu.hide_borders") : I18n.T("menu.show_borders"),
             () => { Desk.Options.ShowBorders = !Desk.Options.ShowBorders; Desk.Apply(); }));
         m.Items.Add(more);
-        m.Items.Add(ActionItem("退出 DeskLattice", () => _ = Desk.RequestExitAsync()));
+        m.Items.Add(ActionItem(I18n.T("tray.exit"), () => _ = Desk.RequestExitAsync()));
         return m;
     }
 
     private MenuItem BuildProfilesSubmenu()
     {
-        var sub = new MenuItem { Header = "布局存档" };
+        var sub = new MenuItem { Header = I18n.T("tray.profiles") };
         string? active = layout.ActiveProfileId;
 
-        var gallery = ActionItem("画廊留白（上下三栏）", () => Desk.ApplyProfile(ProfileService.BuiltInGalleryId));
+        var gallery = ActionItem(I18n.T("layout.gallery_preset"), () => Desk.ApplyProfile(ProfileService.BuiltInGalleryId));
         gallery.IsChecked = active == ProfileService.BuiltInGalleryId;
-        var ribbon = ActionItem("顶栏卷起（纯享壁纸）", () => Desk.ApplyProfile(ProfileService.BuiltInRibbonId));
+        var ribbon = ActionItem(I18n.T("layout.ribbon_preset"), () => Desk.ApplyProfile(ProfileService.BuiltInRibbonId));
         ribbon.IsChecked = active == ProfileService.BuiltInRibbonId;
         sub.Items.Add(gallery);
         sub.Items.Add(ribbon);
 
-        if (layout.Profiles.Count > 0)
+        var visible = ProfileService.Visible(layout).ToArray();
+        if (visible.Length > 0)
         {
             sub.Items.Add(new Separator());
-            foreach (var p in layout.Profiles)
+            foreach (var p in visible)
             {
                 var id = p.Id;
                 var item = ActionItem(p.Name, () => Desk.ApplyProfile(id));
@@ -83,10 +84,10 @@ public partial class FenceWindow
         }
 
         sub.Items.Add(new Separator());
-        sub.Items.Add(ActionItem("保存当前为新存档…", Desk.SaveProfileAs));
-        if (active is not null && layout.Profiles.Any(p => p.Id == active))
-            sub.Items.Add(ActionItem("覆盖当前存档", Desk.OverwriteActiveProfile));
-        sub.Items.Add(ActionItem("管理存档…", Desk.OpenProfiles));
+        sub.Items.Add(ActionItem(I18n.T("tray.save_profile_as"), Desk.SaveProfileAs));
+        if (active is not null && visible.Any(p => p.Id == active))
+            sub.Items.Add(ActionItem(I18n.T("tray.overwrite_profile"), Desk.OverwriteActiveProfile));
+        sub.Items.Add(ActionItem(I18n.T("tray.manage_profiles"), Desk.OpenProfiles));
         return sub;
     }
 
@@ -95,20 +96,20 @@ public partial class FenceWindow
         string id = source.Id;
         var m = new ContextMenu();
         var b = source.Bundle;
-        if (b?.Mode != "suite") m.Items.Add(ActionItem("打开", () => Desk.Launch(id)));
+        if (b?.Mode != "suite") m.Items.Add(ActionItem(I18n.T("app.open"), () => Desk.Launch(id)));
         if (source.Parent is { } parent)
-            m.Items.Add(ActionItem("解除配对", () => Desk.Change(ed => ed.Detach(parent, id))));
+            m.Items.Add(ActionItem(I18n.T("menu.detach_companion"), () => Desk.Change(ed => ed.Detach(parent, id))));
         if (b is { Mode: "paired" })
         {
-            m.Items.Add(ActionItem("⚡ 联动启动", () => Desk.Launch(id, true)));
-            m.Items.Add(ActionItem("编辑启动顺序…", () => { if (EditorDialog.Chain(layout, b)) Desk.RefreshItems(); }));
+            m.Items.Add(ActionItem(I18n.T("stage.pair_launch_icon"), () => Desk.Launch(id, true)));
+            m.Items.Add(ActionItem(I18n.T("menu.edit_chain"), () => { if (EditorDialog.Chain(layout, b)) Desk.RefreshItems(); }));
         }
         if (b != null)
         {
             bool suite = b.Mode == "suite";
-            var members = new MenuItem { Header = suite ? "添加成员" : "添加配套工具" };
-            members.Items.Add(ActionItem("从已有图标选择…", () => PickMembers(b, false)));
-            members.Items.Add(ActionItem("选择外部文件…", async () =>
+            var members = new MenuItem { Header = suite ? I18n.T("menu.add_member_group") : I18n.T("menu.add_companion_group") };
+            members.Items.Add(ActionItem(I18n.T("menu.pick_existing"), () => PickMembers(b, false)));
+            members.Items.Add(ActionItem(I18n.T("menu.pick_external"), async () =>
             {
                 var pick = new OpenFileDialog { Multiselect = true, DereferenceLinks = false, CheckFileExists = true };
                 if (pick.ShowDialog() == true) await Desk.Import(pick.FileNames, fence, b, false);
@@ -116,24 +117,24 @@ public partial class FenceWindow
             m.Items.Add(members);
             if (b.Mode != "single")
             {
-                var remove = new MenuItem { Header = suite ? "移出成员" : "解除配对" };
+                var remove = new MenuItem { Header = suite ? I18n.T("menu.remove_member") : I18n.T("menu.detach_companion") };
                 foreach (var member in (suite ? LayoutEditor.Members(b) : b.CompanionItemIds).Where(layout.Items.ContainsKey))
                     remove.Items.Add(ActionItem(layout.Items[member].DisplayName, () => Desk.Change(ed => ed.Detach(b, member))));
                 m.Items.Add(remove);
             }
             if (suite)
             {
-                m.Items.Add(ActionItem("重命名套件…", () =>
+                m.Items.Add(ActionItem(I18n.T("menu.rename_suite"), () =>
                 {
-                    if (EditorDialog.NameOf("套件名称", b.Title ?? "") is { } name) Desk.Change(_ => b.Title = name);
+                    if (EditorDialog.NameOf(I18n.T("dialog.suite_name"), b.Title ?? "") is { } name) Desk.Change(_ => b.Title = name);
                 }));
-                m.Items.Add(ActionItem("解散套件", () => Desk.Change(ed => ed.Dissolve(b))));
+                m.Items.Add(ActionItem(I18n.T("menu.dissolve_suite"), () => Desk.Change(ed => ed.Dissolve(b))));
             }
-            if (b.Mode == "single") m.Items.Add(ActionItem("组建套件…", () => PickMembers(b, true)));
+            if (b.Mode == "single") m.Items.Add(ActionItem(I18n.T("menu.group_suite"), () => PickMembers(b, true)));
         }
         if (b?.Mode != "suite")
         {
-            var share = new MenuItem { Header = "绑定到游戏" };
+            var share = new MenuItem { Header = I18n.T("menu.bind_game") };
             foreach (var game in layout.Bundles.Values.Where(x => x.Mode != "suite" && x.PrimaryItemId != id &&
                 !x.CompanionItemIds.Contains(id) && Desk.Active.ContainsKey(x.PrimaryItemId) &&
                 (x.Mode == "paired" || Desk.Editor.Games?.OrderedBundleIds.Contains(x.Id) == true)))
@@ -141,30 +142,30 @@ public partial class FenceWindow
             if (share.Items.Count > 0) m.Items.Add(share);
         }
         m.Items.Add(new Separator());
-        if (source.Dock) m.Items.Add(ActionItem("移出底座", () => Desk.Change(ed => ed.Place(id, fence))));
+        if (source.Dock) m.Items.Add(ActionItem(I18n.T("menu.undock_game"), () => Desk.Change(ed => ed.Place(id, fence))));
         else if (Desk.Editor.Games != null && b?.Mode is null or "single")
-            m.Items.Add(ActionItem("放入游戏底座", () => Desk.Change(ed => ed.Dock(id))));
-        var move = new MenuItem { Header = source.Parent != null ? "另放图标到" : "移至分区" };
+            m.Items.Add(ActionItem(I18n.T("menu.dock_game"), () => Desk.Change(ed => ed.Dock(id))));
+        var move = new MenuItem { Header = source.Parent != null ? I18n.T("menu.place_also_to") : I18n.T("menu.move_to_fence") };
         foreach (var dest in layout.Fences)
-            move.Items.Add(ActionItem(dest.Title, () => Desk.Change(ed =>
+            move.Items.Add(ActionItem(I18n.CategoryTitle(dest), () => Desk.Change(ed =>
             {
                 if (b != null) ed.Move(b, dest);
                 else ed.Place(id, dest);
             })));
         m.Items.Add(move);
         if (b?.Mode != "suite" && layout.Items[id].IsExternal)
-            m.Items.Add(ActionItem("移除外部图标…", () => Desk.ForgetExternal(id)));
+            m.Items.Add(ActionItem(I18n.T("menu.remove_external"), () => Desk.ForgetExternal(id)));
         return m;
     }
 
     private void PickMembers(BundleRecord b, bool create)
     {
         var candidates = Desk.Active.Keys.Where(id => !LayoutEditor.Members(b).Contains(id) && Desk.Editor.Primary(id)?.Mode != "paired");
-        var picked = EditorDialog.Pick(Desk, "选择应用", candidates);
+        var picked = EditorDialog.Pick(Desk, I18n.T("dialog.pick_apps"), candidates);
         if (picked.Count == 0) return;
         if (create)
         {
-            if (EditorDialog.NameOf("套件名称", "") is { } name) Desk.Change(ed => ed.Group(b, name, picked));
+            if (EditorDialog.NameOf(I18n.T("dialog.suite_name"), "") is { } name) Desk.Change(ed => ed.Group(b, name, picked));
         }
         else Desk.Change(ed => { foreach (var id in picked) ed.Attach(b, id); });
     }

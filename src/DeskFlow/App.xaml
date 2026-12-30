@@ -323,5 +323,165 @@
     </Setter.Value>
    </Setter>
   </Style>
+
+  <!-- Unified Modern CheckBox (Dark & Light Flyout Aware; does not override keyed ToggleSwitch) -->
+  <Style TargetType="CheckBox">
+   <Setter Property="Foreground" Value="{DynamicResource MenuInk}"/>
+   <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="CheckBox">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
+       <Border x:Name="Box" Width="16" Height="16" CornerRadius="4.5"
+         Background="{DynamicResource MenuHover}" BorderBrush="{DynamicResource MenuBorder}" BorderThickness="1"
+         VerticalAlignment="Center">
+        <Path x:Name="Mark" Data="M3,8.2 L6.5,11.8 L13,4.4" Stroke="#FFFFFF" StrokeThickness="2"
+          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+          Width="11" Height="11" Stretch="Uniform" Visibility="Collapsed"/>
+       </Border>
+       <ContentPresenter x:Name="LabelHost" Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+      </StackPanel>
+      <ControlTemplate.Triggers>
+       <Trigger Property="Content" Value="{x:Null}">
+        <Setter TargetName="LabelHost" Property="Margin" Value="0"/>
+       </Trigger>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="Box" Property="Background" Value="{DynamicResource MenuAccent}"/>
+        <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource MenuAccent}"/>
+        <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+       </Trigger>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Box" Property="Opacity" Value=".88"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value=".4"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Unified Modern ComboBox & ComboBoxItem (matches SettingsWindow & ContextMenu glass palette) -->
+  <Style TargetType="ComboBoxItem">
+   <Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="Foreground" Value="{DynamicResource MenuInk}"/>
+   <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ComboBoxItem">
+      <Border x:Name="RowBg" Background="Transparent" CornerRadius="7" Padding="10,7" Margin="2,1">
+       <Grid VerticalAlignment="Center">
+        <Grid.ColumnDefinitions>
+         <ColumnDefinition Width="*"/>
+         <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <ContentPresenter Grid.Column="0" VerticalAlignment="Center"/>
+        <Path x:Name="CheckMark" Grid.Column="1" Data="M3,8.5 L6.5,12 L13,4.5" Stroke="{DynamicResource MenuAccent}"
+          StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+          Width="12" Height="12" Stretch="Uniform" Margin="10,0,0,0" Visibility="Collapsed"/>
+       </Grid>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsSelected" Value="True">
+        <Setter TargetName="RowBg" Property="Background" Value="{DynamicResource MenuHover}"/>
+        <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+       </Trigger>
+       <Trigger Property="IsHighlighted" Value="True">
+        <Setter TargetName="RowBg" Property="Background" Value="{DynamicResource MenuPressed}"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value=".4"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <Style TargetType="ComboBox">
+   <Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="Foreground" Value="{DynamicResource MenuInk}"/>
+   <Setter Property="Background" Value="{DynamicResource MenuHover}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource MenuBorder}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="MinHeight" Value="32"/>
+   <Setter Property="Padding" Value="10,0,28,0"/>
+   <Setter Property="MaxDropDownHeight" Value="300"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+   <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ComboBox">
+      <Grid x:Name="Root">
+       <ToggleButton x:Name="ToggleBtn" Focusable="False" ClickMode="Press"
+         IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+        <ToggleButton.Template>
+         <ControlTemplate TargetType="ToggleButton">
+          <Border x:Name="Face" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+            BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+            BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+            CornerRadius="8">
+           <Grid>
+            <Path x:Name="Chevron" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"
+              Data="M3,5.5 L7,9.5 L11,5.5" Stroke="{DynamicResource MenuMuted}" StrokeThickness="1.6"
+              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+              Width="11" Height="11" Stretch="Uniform"/>
+           </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+           <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="Face" Property="Background" Value="{DynamicResource MenuPressed}"/>
+           </Trigger>
+           <Trigger Property="IsChecked" Value="True">
+            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource MenuAccent}"/>
+            <Setter TargetName="Chevron" Property="Stroke" Value="{DynamicResource MenuAccent}"/>
+           </Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate>
+        </ToggleButton.Template>
+       </ToggleButton>
+       <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+         Content="{TemplateBinding SelectionBoxItem}"
+         ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+         ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+         ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
+         Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+       <Popup x:Name="PART_Popup" Placement="Bottom" VerticalOffset="4" HorizontalOffset="-8"
+         AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
+         IsOpen="{TemplateBinding IsDropDownOpen}">
+        <Border Margin="8,2,8,10" Background="{DynamicResource MenuBg}" BorderBrush="{DynamicResource MenuBorder}"
+          BorderThickness="1" CornerRadius="12" Padding="4,5"
+          MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+         <Border.Effect>
+          <DropShadowEffect Color="#000000" ShadowDepth="6" Direction="270" BlurRadius="20" Opacity="0.34"/>
+         </Border.Effect>
+         <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" SnapsToDevicePixels="True"
+           HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+         </ScrollViewer>
+        </Border>
+       </Popup>
+      </Grid>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value=".42"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
  </Application.Resources>
 </Application>

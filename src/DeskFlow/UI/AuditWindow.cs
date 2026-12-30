@@ -9,18 +9,18 @@ internal sealed class AuditWindow : Flyout
 {
     private readonly App app;
     private readonly StackPanel results = new();
-    private readonly TextBlock status = Text("正在检查…", 13, Muted);
+    private readonly TextBlock status = Text(I18n.T("audit.scanning"), 13, Muted);
     private readonly Button recycle, refresh;
     private bool busy;
     private readonly List<AuditFinding> selected = [];
 
-    internal AuditWindow(App app) : base(580, "桌面体检")
+    internal AuditWindow(App app) : base(580, I18n.T("audit.title"))
     {
         this.app = app;
         Heading(Title);
         Panel.Children.Add(Scroll(results, Math.Min(420, SystemParameters.WorkArea.Height * .55)));
-        refresh = Button("重新检查", () => _ = Load());
-        recycle = Button("移入回收站", () => _ = Clean(), true);
+        refresh = Button(I18n.T("audit.rescan"), () => _ = Load());
+        recycle = Button(I18n.T("audit.recycle"), () => _ = Clean(), true);
         Panel.Children.Add(Line(status, Row(refresh, recycle)));
         Loaded += async (_, _) => await Load();
         Closing += (_, e) => { if (busy && !Dispatcher.HasShutdownStarted) e.Cancel = true; };
@@ -30,7 +30,7 @@ internal sealed class AuditWindow : Flyout
     {
         selected.Clear();
         results.Children.Clear();
-        status.Text = "正在检查…";
+        status.Text = I18n.T("audit.scanning");
         refresh.IsEnabled = recycle.IsEnabled = false;
         try
         {
@@ -52,12 +52,12 @@ internal sealed class AuditWindow : Flyout
                 {
                     if (box.IsChecked == true) selected.Add(f); else selected.Remove(f);
                     recycle.IsEnabled = selected.Count > 0;
-                    status.Text = $"已选 {selected.Count} 项";
+                    status.Text = I18n.F("audit.selected_count", selected.Count);
                 };
             }
-            status.Text = prefix + (findings.Count == 0 ? "未发现问题" : $"可处理 {findings.Count(f => f.CanRecycle)} 项");
+            status.Text = prefix + (findings.Count == 0 ? I18n.T("audit.clean") : I18n.F("audit.actionable", findings.Count(f => f.CanRecycle)));
         }
-        catch (Exception e) { status.Text = "检查失败"; status.ToolTip = e.Message; }
+        catch (Exception e) { status.Text = I18n.T("audit.failed"); status.ToolTip = e.Message; }
         finally { refresh.IsEnabled = true; }
     }
 
@@ -66,18 +66,18 @@ internal sealed class AuditWindow : Flyout
         var entries = selected.ToArray();
         if (entries.Length == 0 || busy) return;
         string paths = string.Join("\n", entries.Select(f => f.Entry.Item.FilePath));
-        if (MessageBox.Show(this, $"将以下 {entries.Length} 个快捷方式移入系统回收站？\n\n{paths}",
-            "确认清理", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(this, I18n.F("audit.confirm_body", entries.Length, paths),
+            I18n.T("audit.confirm_title"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         busy = true;
         Panel.IsEnabled = false;
         try
         {
             int count = await AuditService.RecycleConfirmed(entries);
             await app.Rescan();
-            await Load($"已回收 {count} 项 · ");
-            if (count < entries.Length) MessageBox.Show(this, "部分项目已变化或系统未确认回收，请复查。");
+            await Load(I18n.F("audit.recycled_prefix", count));
+            if (count < entries.Length) MessageBox.Show(this, I18n.T("audit.partial_warning"));
         }
-        catch (Exception e) { MessageBox.Show(this, e.Message, "清理已停止"); }
+        catch (Exception e) { MessageBox.Show(this, e.Message, I18n.T("audit.stopped_title")); }
         finally { busy = false; Panel.IsEnabled = true; }
     }
 }

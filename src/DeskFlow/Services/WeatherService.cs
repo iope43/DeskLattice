@@ -1,3 +1,4 @@
+using Windows.Devices.Geolocation;
 using System.Globalization;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -133,7 +134,8 @@ internal sealed class WeatherService : IDisposable
             Latitude = config.Latitude,
             Longitude = config.Longitude,
             AutoLocate = config.AutoLocate,
-            LastAutoCityName = config.LastAutoCityName?.Trim(),
+            LastAutoCityName = config.WindowsLocation ? config.LastAutoCityName?.Trim() : null,
+            WindowsLocation = config.WindowsLocation,
             LastAutoLatitude = config.LastAutoLatitude,
             LastAutoLongitude = config.LastAutoLongitude,
             ShowCityName = config.ShowCityName,
@@ -191,8 +193,8 @@ internal sealed class WeatherService : IDisposable
                 {
                     autoCached.CityName = NormalizeCityDisplayName(autoCached.CityName, autoCached.Latitude, autoCached.Longitude);
                     autoCached.IsAutoLocated = true;
-                    bool stale = utcNow() - autoCached.FetchedAtUtc >= CacheTtl;
-                    autoCached.IsStale = stale;
+                    // A recent forecast does not establish that the user is still there.
+                    autoCached.IsStale = true;
                     PublishIfCurrent(version, WeatherStateKind.Ready, autoCached);
                 }
             }
@@ -305,6 +307,7 @@ internal sealed class WeatherService : IDisposable
                         {
                             if (requestVersion == version)
                             {
+                                activeConfig.WindowsLocation = true;
                                 activeConfig.LastAutoCityName = city;
                                 activeConfig.LastAutoLatitude = lat;
                                 activeConfig.LastAutoLongitude = lon;
@@ -312,7 +315,7 @@ internal sealed class WeatherService : IDisposable
                         }
                         AutoLocated?.Invoke(normalizedOption);
                     }
-                    fallbackCache ??= ReadCache(city, lat, lon);
+                    fallbackCache = ReadCache(city, lat, lon);
                 }
             }
             else if (!string.IsNullOrWhiteSpace(city) && (lat is null || lon is null))
@@ -355,7 +358,7 @@ internal sealed class WeatherService : IDisposable
                 HandleFailure(fallbackCache, version);
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch
         {
             if (!ct.IsCancellationRequested) HandleFailure(fallbackCache, version);
@@ -433,7 +436,7 @@ internal sealed class WeatherService : IDisposable
     {
         try
         {
-            string path = Path.Combine(cacheDir, "auto_last_city.json");
+            string path = Path.Combine(cacheDir, "windows_last_city.json");
             if (!File.Exists(path)) return null;
             return JsonSerializer.Deserialize<CityOption>(File.ReadAllText(path));
         }
@@ -445,7 +448,7 @@ internal sealed class WeatherService : IDisposable
         try
         {
             Directory.CreateDirectory(cacheDir);
-            string path = Path.Combine(cacheDir, "auto_last_city.json");
+            string path = Path.Combine(cacheDir, "windows_last_city.json");
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(city, JsonOptions));
             File.Move(tmp, path, overwrite: true);
@@ -461,6 +464,8 @@ internal sealed class WeatherService : IDisposable
     {
         string trimmed = rawName?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(trimmed)) return "";
+        if (trimmed == "附近") return I18n.T("weather.nearby");
+        if (!I18n.IsChinese) return trimmed;
 
         var exact = BuiltInCities.FirstOrDefault(c =>
             string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase));
@@ -617,25 +622,25 @@ internal sealed class WeatherService : IDisposable
 
     internal static string DescribeWmo(int code) => code switch
     {
-        0 => "晴",
-        1 => "大部晴朗",
-        2 => "多云",
-        3 => "阴",
-        45 or 48 => "雾",
-        51 or 53 or 55 => "毛毛雨",
-        56 or 57 => "冻雨",
-        61 => "小雨",
-        63 => "中雨",
-        65 => "大雨",
-        66 or 67 => "冻雨",
-        71 => "小雪",
-        73 => "中雪",
-        75 => "大雪",
-        77 => "雪粒",
-        80 or 81 or 82 => "阵雨",
-        85 or 86 => "阵雪",
-        95 or 96 or 99 => "雷阵雨",
-        _ => "多云"
+        0 => I18n.T("weather.wmo.clear"),
+        1 => I18n.T("weather.wmo.mostly_clear"),
+        2 => I18n.T("weather.wmo.partly_cloudy"),
+        3 => I18n.T("weather.wmo.overcast"),
+        45 or 48 => I18n.T("weather.wmo.fog"),
+        51 or 53 or 55 => I18n.T("weather.wmo.drizzle"),
+        56 or 57 => I18n.T("weather.wmo.freezing_rain"),
+        61 => I18n.T("weather.wmo.light_rain"),
+        63 => I18n.T("weather.wmo.moderate_rain"),
+        65 => I18n.T("weather.wmo.heavy_rain"),
+        66 or 67 => I18n.T("weather.wmo.freezing_rain"),
+        71 => I18n.T("weather.wmo.light_snow"),
+        73 => I18n.T("weather.wmo.moderate_snow"),
+        75 => I18n.T("weather.wmo.heavy_snow"),
+        77 => I18n.T("weather.wmo.snow_grains"),
+        80 or 81 or 82 => I18n.T("weather.wmo.showers"),
+        85 or 86 => I18n.T("weather.wmo.snow_showers"),
+        95 or 96 or 99 => I18n.T("weather.wmo.thunderstorm"),
+        _ => I18n.T("weather.wmo.partly_cloudy")
     };
 
     internal static WeatherIconKind MapWmoIcon(int code, bool isDay) => code switch
@@ -741,17 +746,13 @@ internal sealed class WeatherService : IDisposable
         {
             try
             {
-                using var resp = await Http.GetAsync("https://ipwho.is/", ct);
-                if (!resp.IsSuccessStatusCode) return null;
-                using var stream = await resp.Content.ReadAsStreamAsync(ct);
-                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-                if (doc.RootElement.TryGetProperty("success", out var ok) && !ok.GetBoolean()) return null;
-                string city = doc.RootElement.TryGetProperty("city", out var c) ? c.GetString() ?? "" : "";
-                string region = doc.RootElement.TryGetProperty("region", out var r) ? r.GetString() ?? "" : "";
-                if (string.IsNullOrWhiteSpace(city)) return null;
-                double lat = doc.RootElement.GetProperty("latitude").GetDouble();
-                double lon = doc.RootElement.GetProperty("longitude").GetDouble();
-                return new CityOption(city, region, lat, lon);
+                var locator = new Geolocator { DesiredAccuracyInMeters = 1000 };
+                var position = await locator.GetGeopositionAsync(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(10))
+                    .AsTask(ct).ConfigureAwait(false);
+                var c = position.Coordinate;
+                var point = c.Point.Position;
+                return ResolveLocation(c.PositionSource, point.Latitude, point.Longitude, c.Accuracy,
+                    DateTimeOffset.UtcNow - c.Timestamp);
             }
             catch (OperationCanceledException) { throw; }
             catch { return null; }
@@ -762,7 +763,19 @@ internal sealed class WeatherService : IDisposable
             var list = new List<CityOption>();
             try
             {
-                string url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(query)}&count=10&language=zh&format=json";
+                string geoLang = I18n.CurrentCode switch
+                {
+                    "zh-CN" or "zh-TW" => "zh",
+                    "ja-JP" => "ja",
+                    "ko-KR" => "ko",
+                    "de-DE" => "de",
+                    "fr-FR" => "fr",
+                    "es-ES" => "es",
+                    "pt-BR" => "pt",
+                    "ru-RU" => "ru",
+                    _ => "en"
+                };
+                string url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(query)}&count=10&language={geoLang}&format=json";
                 using var resp = await Http.GetAsync(url, ct);
                 if (!resp.IsSuccessStatusCode) return list;
                 using var stream = await resp.Content.ReadAsStreamAsync(ct);
@@ -796,6 +809,47 @@ internal sealed class WeatherService : IDisposable
             200 or 386 or 389 or 392 or 395 => 95,
             _ => 2
         };
+    }
+
+    private static readonly Lazy<CityOption[]> LocationPoints = new(LoadLocationPoints);
+
+    private static CityOption[] LoadLocationPoints()
+    {
+        using var stream = typeof(WeatherService).Assembly.GetManifestResourceStream("CityPoints.csv");
+        if (stream is null) return BuiltInCities.ToArray();
+        using var reader = new StreamReader(stream);
+        var points = BuiltInCities.ToList();
+        while (reader.ReadLine() is { } row)
+        {
+            var fields = row.Split(',');
+            if (fields.Length == 3 && double.TryParse(fields[1], CultureInfo.InvariantCulture, out double lat)
+                && double.TryParse(fields[2], CultureInfo.InvariantCulture, out double lon))
+                points.Add(new CityOption(fields[0], "", lat, lon));
+        }
+        return points.ToArray();
+    }
+
+    // Use a coarse weather grid even if Windows returns a precise point. Never send the raw fix.
+    internal static CityOption? ResolveLocation(PositionSource source, double lat, double lon, double accuracy, TimeSpan age)
+    {
+        if (source is not (PositionSource.Satellite or PositionSource.WiFi or PositionSource.Cellular) ||
+            !(accuracy is > 0 and <= 5000) || !(lat is >= -90 and <= 90) || !(lon is >= -180 and <= 180) ||
+            age > TimeSpan.FromMinutes(10) || age < TimeSpan.FromMinutes(-1)) return null;
+
+        double DistanceKm(CityOption city)
+        {
+            double y = city.Latitude - lat;
+            double x = (city.Longitude - lon) * Math.Cos(lat * Math.PI / 180);
+            return Math.Sqrt(x * x + y * y) * 111.2;
+        }
+        var near = LocationPoints.Value.Where(c => Math.Abs(c.Latitude - lat) < 0.35)
+            .Select(c => (City: c, Km: DistanceKm(c))).OrderBy(c => c.Km)
+            .DistinctBy(c => c.City.Name).Take(2).ToArray();
+        double uncertainty = accuracy / 1000;
+        bool clear = near.Length > 0 && near[0].Km + uncertainty <= 16 &&
+            (near.Length == 1 || near[1].Km - near[0].Km > 2 * uncertainty + 1);
+        return new CityOption(clear ? near[0].City.Name : "附近", clear ? near[0].City.Admin : "",
+            Math.Round(lat * 20) / 20, Math.Round(lon * 20) / 20);
     }
 
     internal static readonly IReadOnlyList<CityOption> BuiltInCities =

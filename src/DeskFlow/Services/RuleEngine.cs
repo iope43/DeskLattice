@@ -58,6 +58,12 @@ internal static class RuleEngine
 
     internal static void Assign(LayoutDocument doc, IEnumerable<ItemRecord> live)
     {
+        if (doc.SmartGrouping) SmartDesktop.Assign(doc, live.Where(x => !x.IsExternal).ToList());
+        else AssignBase(doc, live);
+    }
+
+    internal static void AssignBase(LayoutDocument doc, IEnumerable<ItemRecord> live)
+    {
         var fences = doc.Fences.ToDictionary(f => f.Id);
         // Initial grouping is a one-time import. Subsequent scans never rewrite manual decisions.
         if (doc.Bundles.Count > 0 || doc.Fences.Any(f => f.DockItemIds.Count > 0) || Categories.Any(c => !fences.ContainsKey(c.Id)))
