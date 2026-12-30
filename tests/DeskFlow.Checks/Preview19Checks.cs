@@ -252,6 +252,90 @@ internal static class Preview19Checks
             check(frResult[0].Chinese == "Bonjour le monde" && lastUrl.Contains("generativelanguage.googleapis.com"),
                 "Gemini endpoint translates Chinese original lyrics into non-Chinese target language (fr-FR)");
 
+            // Provider defaults, fixed Content-Length, progressive 400 fallbacks (OpenAI max_completion_tokens, Qwen enable_thinking, Gemini reasoning_effort), and real error reporting
+            check(TranslationProviderCatalog.Get(TranslationProviderKind.DeepSeek).DefaultModel == "deepseek-flash",
+                "DeepSeek catalog defaults to current deepseek-flash model");
+
+            int openAiCalls = 0, qwenCalls = 0, deepSeekCalls = 0;
+            bool sawContentLength = false, geminiProSkippedNone = false;
+            var compatStub = new StubHttpHandler(req =>
+            {
+                if (req.Content?.Headers.ContentLength is > 0) sawContentLength = true;
+                string reqBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                string host = req.RequestUri!.Host;
+                if (host == "api.openai.com")
+                {
+                    openAiCalls++;
+                    if (reqBody.Contains("\"max_tokens\""))
+                        return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                        {
+                            Content = new StringContent("""{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."}}""")
+                        };
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = "{\"0\":\"你好，世界\"}" } } } }))
+                    };
+                }
+                if (host == "dashscope.aliyuncs.com")
+                {
+                    qwenCalls++;
+                    if (reqBody.Contains("\"enable_thinking\""))
+                        return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                        {
+                            Content = new StringContent("""{"error":{"message":"enable_thinking is not supported for this model"}}""")
+                        };
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = "{\"0\":\"你好，世界\"}" } } } }))
+                    };
+                }
+                if (host == "api.deepseek.com")
+                {
+                    deepSeekCalls++;
+                    return new HttpResponseMessage(HttpStatusCode.NotFound)
+                    {
+                        Content = new StringContent("""{"error":{"message":"Model Not Exist"}}""")
+                    };
+                }
+                if (host == "generativelanguage.googleapis.com")
+                {
+                    geminiProSkippedNone = !reqBody.Contains("\"reasoning_effort\"");
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = "{\"0\":\"你好，世界\"}" } } } }))
+                    };
+                }
+                return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+            });
+            using var compatHttp = new HttpClient(compatStub);
+
+            var openAi5 = new CloudTranslation(TranslationProviderKind.OpenAI, "https://api.openai.com/v1", "gpt-5-mini", "sk-test", "zh-CN");
+            string oaiOut = openAi5.TestConnectionAsync(default, compatHttp).GetAwaiter().GetResult();
+            var qwenSvc = new CloudTranslation(TranslationProviderKind.Qwen, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-turbo", "sk-qwen", "zh-CN");
+            string qwenOut = qwenSvc.TestConnectionAsync(default, compatHttp).GetAwaiter().GetResult();
+            var geminiPro = new CloudTranslation(TranslationProviderKind.Gemini, "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-pro", "gem-key", "zh-CN");
+            string gemProOut = geminiPro.TestConnectionAsync(default, compatHttp).GetAwaiter().GetResult();
+            check(sawContentLength && oaiOut == "你好，世界" && openAiCalls == 2 &&
+                  qwenOut == "你好，世界" && qwenCalls == 2 &&
+                  gemProOut == "你好，世界" && geminiProSkippedNone,
+                "CloudTranslation sends fixed Content-Length JSON, retries OpenAI max_completion_tokens and Qwen enable_thinking on HTTP 400, and avoids reasoning_effort=none on Gemini Pro");
+
+            string deepSeekErrDesc = "";
+            try
+            {
+                var dsSvc = new CloudTranslation(TranslationProviderKind.DeepSeek, "https://api.deepseek.com", "bad-model", "sk-ds", "zh-CN");
+                dsSvc.TestConnectionAsync(default, compatHttp).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                deepSeekErrDesc = CloudTranslation.DescribeError(ex, false, "");
+            }
+            check(deepSeekCalls == 1 &&
+                  deepSeekErrDesc.Contains("404", StringComparison.Ordinal) &&
+                  deepSeekErrDesc.Contains("Model Not Exist", StringComparison.Ordinal) &&
+                  !deepSeekErrDesc.Contains(I18n.T("trans.err.network"), StringComparison.Ordinal),
+                "HTTP 404/400 API errors surface HTTP status and provider error.message instead of misreporting network failure");
+
             // Local LibreTranslate /languages check detects installed vs missing target model
             var ltStub = new StubHttpHandler(req =>
             {

@@ -327,8 +327,9 @@ internal static class Lyrics
                      .Where(x => x.Text.Length > 0 && (overwriteExisting || x.Chinese.Length == 0))
                      .Select(x => x.Text).Distinct().Chunk(24))
         {
-            using var response = await (transport ?? Local).PostAsJsonAsync(root + "/translate",
-                new { q = batch, source = "auto", target = info.LibreTranslateCode, format = "text" }, ct);
+            string bodyJson = JsonSerializer.Serialize(new { q = batch, source = "auto", target = info.LibreTranslateCode, format = "text" });
+            using var content = new StringContent(bodyJson, Encoding.UTF8, "application/json");
+            using var response = await (transport ?? Local).PostAsync(root + "/translate", content, ct);
             response.EnsureSuccessStatusCode();
             var result = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
             var values = result.GetProperty("translatedText").EnumerateArray().ToArray();

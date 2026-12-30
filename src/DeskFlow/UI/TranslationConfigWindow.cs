@@ -231,8 +231,11 @@ internal sealed class TranslationConfigWindow : Flyout
     {
         testCts?.Cancel();
         testCts?.Dispose();
-        testCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-        var ct = testCts.Token;
+        var cancelCts = new CancellationTokenSource();
+        testCts = cancelCts;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancelCts.Token);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
+        var ct = timeoutCts.Token;
 
         var kind = SelectedKind;
         string targetLang = I18n.GetLanguageInfo(SelectedTargetCode).Code;
@@ -261,12 +264,13 @@ internal sealed class TranslationConfigWindow : Flyout
         }
         catch (Exception ex)
         {
-            if (ct.IsCancellationRequested) return;
+            if (cancelCts.IsCancellationRequested) return;
             SetStatus(CloudTranslation.DescribeError(ex, kind == TranslationProviderKind.LocalLibreTranslate, baseUrlBox.Text), isError: true);
         }
         finally
         {
-            testBtn.IsEnabled = true;
+            if (ReferenceEquals(testCts, cancelCts))
+                testBtn.IsEnabled = true;
         }
     }
 
