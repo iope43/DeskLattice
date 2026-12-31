@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -83,6 +84,45 @@ internal static class TranslationProviderCatalog
         if (clean.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
             return clean;
         return clean + "/chat/completions";
+    }
+
+    internal static string NormalizeAndValidateApiKey(string? rawKey, bool allowEmpty)
+    {
+        if (string.IsNullOrEmpty(rawKey))
+        {
+            if (allowEmpty) return "";
+            throw new ArgumentException(I18n.T("trans.err.missing_key"));
+        }
+
+        // Strip invisible Unicode format characters (e.g. BOM \uFEFF, zero-width spaces \u200B-\u200D)
+        var sb = new StringBuilder(rawKey.Length);
+        foreach (char c in rawKey)
+        {
+            if (char.GetUnicodeCategory(c) != UnicodeCategory.Format)
+                sb.Append(c);
+        }
+
+        string key = sb.ToString().Trim();
+        if (key.StartsWith("Bearer", StringComparison.OrdinalIgnoreCase) &&
+            key.Length > 6 &&
+            char.IsWhiteSpace(key[6]))
+        {
+            key = key[6..].Trim();
+        }
+
+        if (key.Length == 0)
+        {
+            if (allowEmpty) return "";
+            throw new ArgumentException(I18n.T("trans.err.missing_key"));
+        }
+
+        foreach (char c in key)
+        {
+            if (c < '!' || c > '~')
+                throw new ArgumentException(I18n.T("trans.err.invalid_key"));
+        }
+
+        return key;
     }
 }
 
@@ -327,9 +367,12 @@ internal static class TranslationConfigStore
         {
             encryptedKey = "";
         }
-        else if (!string.IsNullOrWhiteSpace(newPlaintextApiKey))
+        else if (!string.IsNullOrEmpty(newPlaintextApiKey))
         {
-            encryptedKey = DpapiSecretStore.Protect(newPlaintextApiKey.Trim());
+            string normalizedKey = TranslationProviderCatalog.NormalizeAndValidateApiKey(newPlaintextApiKey, allowEmpty: true);
+            encryptedKey = normalizedKey.Length > 0
+                ? DpapiSecretStore.Protect(normalizedKey)
+                : (existing?.EncryptedApiKey ?? "");
         }
         else
         {
@@ -377,7 +420,14 @@ internal static class TranslationConfigStore
         string apiKey = DecryptApiKey(data, kind);
         if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(model)) return null;
         if (!TranslationProviderCatalog.IsLoopbackUrl(baseUrl) && string.IsNullOrWhiteSpace(apiKey)) return null;
-        return new CloudTranslation(kind, baseUrl, model, apiKey, data.ResolveEffectiveTargetLanguage());
+        try
+        {
+            return new CloudTranslation(kind, baseUrl, model, apiKey, data.ResolveEffectiveTargetLanguage());
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 }
 
@@ -468,9 +518,9 @@ internal sealed class CloudTranslation
         modelName = string.IsNullOrWhiteSpace(model)
             ? throw new ArgumentException(I18n.T("trans.err.missing_model"))
             : model.Trim();
-        apiKey = (key ?? "").Trim();
-        if (!TranslationProviderCatalog.IsLoopbackUrl(endpointUrl) && apiKey.Length == 0)
-            throw new ArgumentException(I18n.T("trans.err.missing_key"));
+        apiKey = TranslationProviderCatalog.NormalizeAndValidateApiKey(
+            key,
+            allowEmpty: TranslationProviderCatalog.IsLoopbackUrl(endpointUrl));
         targetLanguageCode = I18n.GetLanguageInfo(targetLangCode ?? "zh-CN").Code;
     }
 

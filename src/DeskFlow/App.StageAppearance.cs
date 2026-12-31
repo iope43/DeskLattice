@@ -26,13 +26,20 @@ internal sealed record AppearanceDraft(
         DesktopThemeMode.WallpaperAuto, 0.08, 0.68, 0.65, true, "#1C2436", "#7AA6F7", false);
 }
 
+internal enum StageRegion
+{
+    Center,
+    Right,
+    Media
+}
+
 public partial class App
 {
     private WallpaperThemeService? wallpaperTheme;
     private AppearanceDraft? activePreviewDraft;
     private DispatcherTimer? previewCoalesceTimer;
     private SnapGuideWindow? snapGuideWindow;
-    private readonly Stack<(StagePosition? Center, StagePosition? Right)> layoutUndoStack = new();
+    private readonly Stack<(StagePosition? Center, StagePosition? Right, StagePosition? Media)> layoutUndoStack = new();
 
     internal DecodedWallpaperImage? CurrentDecodedWallpaper => wallpaperTheme?.DecodedImage;
     internal bool CanUndoLayout => layoutUndoStack.Count > 0 && !layout.Stage.LockPositions;
@@ -47,13 +54,44 @@ public partial class App
         return plan with
         {
             Center = plan.Center with { Bounds = Move(plan.Center.Bounds, config.CenterPosition) },
-            Right = plan.Right with { Bounds = Move(plan.Right.Bounds, config.RightPosition) }
+            Right = plan.Right with { Bounds = Move(plan.Right.Bounds, config.RightPosition) },
+            Media = plan.Media with { Bounds = Move(plan.Media.Bounds, config.MediaPosition) }
         };
     }
 
-    internal void EnableStageDrag(FrameworkElement grip, Window window, bool right)
+    private StagePosition? GetStagePosition(StageRegion region) => region switch
     {
-        grip.Cursor = Cursors.SizeAll;
+        StageRegion.Center => layout.Stage.CenterPosition,
+        StageRegion.Right => layout.Stage.RightPosition,
+        StageRegion.Media => layout.Stage.MediaPosition,
+        _ => null
+    };
+
+    private void SetStagePosition(StageRegion region, StagePosition? pos)
+    {
+        switch (region)
+        {
+            case StageRegion.Center: layout.Stage.CenterPosition = pos; break;
+            case StageRegion.Right: layout.Stage.RightPosition = pos; break;
+            case StageRegion.Media: layout.Stage.MediaPosition = pos; break;
+        }
+    }
+
+    private static DipRect GetStageBounds(StageLayoutPlan plan, StageRegion region) => region switch
+    {
+        StageRegion.Center => plan.Center.Bounds,
+        StageRegion.Right => plan.Right.Bounds,
+        StageRegion.Media => plan.Media.Bounds,
+        _ => plan.Right.Bounds
+    };
+
+    internal void EnableStageDrag(FrameworkElement grip, Window window, bool right) =>
+        EnableStageDrag(grip, window, right ? StageRegion.Right : StageRegion.Center, preserveCursor: false);
+
+    internal void EnableStageDrag(FrameworkElement grip, Window window, StageRegion region, bool preserveCursor = false)
+    {
+        if (!preserveCursor)
+            grip.Cursor = Cursors.SizeAll;
         Point start = default;
         DipRect origin = default;
         MonitorLayoutService.DisplayInfo? dragDisplay = null;
@@ -64,10 +102,11 @@ public partial class App
             if (lastStagePlan is not { } plan || e.Handled || layout.Stage.LockPositions) return;
             dragDisplay = MonitorLayoutService.PrimaryDisplay();
             moved = false;
-            undoSnapshot = right ? layout.Stage.RightPosition : layout.Stage.CenterPosition;
+            undoSnapshot = GetStagePosition(region);
             start = window.PointToScreen(e.GetPosition(window));
-            origin = right ? plan.Right.Bounds : plan.Center.Bounds;
-            e.Handled = grip.CaptureMouse();
+            origin = GetStageBounds(plan, region);
+            if (grip.CaptureMouse() && !preserveCursor)
+                e.Handled = true;
         };
         grip.MouseMove += (_, e) =>
         {
@@ -76,22 +115,25 @@ public partial class App
             var delta = window.PointToScreen(e.GetPosition(window)) - start;
             if (!moved && Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance * display.Scale &&
                 Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance * display.Scale) return;
-            var rect = right ? plan.Right.Bounds : plan.Center.Bounds;
+            var rect = GetStageBounds(plan, region);
             double x = Math.Clamp(origin.X + delta.X / display.Scale, 0, Math.Max(0, plan.WorkW - rect.Width));
             double y = Math.Clamp(origin.Y + delta.Y / display.Scale, 0, Math.Max(0, plan.WorkH - rect.Height));
             if (Options.SnapAlign && !Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
-                (x, y) = SnapStagePositionWithGuides(plan, right, x, y, rect.Width, rect.Height, display);
+                (x, y) = SnapStagePositionWithGuides(plan, region, x, y, rect.Width, rect.Height, display);
             else
                 HideStageSnapGuides();
 
             if (Math.Abs(rect.X - x) < 0.1 && Math.Abs(rect.Y - y) < 0.1) return;
             moved = true;
             var pos = new StagePosition(x / plan.WorkW, y / plan.WorkH);
-            if (right) layout.Stage.RightPosition = pos;
-            else layout.Stage.CenterPosition = pos;
+            SetStagePosition(region, pos);
             lastStagePlan = PositionStage(plan, layout.Stage);
-            if (right) rightWindow?.Place(lastStagePlan.Right, display);
-            else centerWindow?.Place(lastStagePlan.Center, display);
+            switch (region)
+            {
+                case StageRegion.Center: centerWindow?.Place(lastStagePlan.Center, display); break;
+                case StageRegion.Right: rightWindow?.Place(lastStagePlan.Right, display); break;
+                case StageRegion.Media: mediaWindow?.Place(lastStagePlan.Media, display); break;
+            }
         };
         grip.LostMouseCapture += (_, _) =>
         {
@@ -99,21 +141,27 @@ public partial class App
             dragDisplay = null;
             if (moved)
             {
-                RecordLayoutUndo(right, undoSnapshot);
+                RecordLayoutUndo(region, undoSnapshot);
                 QueueSave();
-                // M5-2: Resample local wallpaper luminance in-memory (zero disk I/O) after moving either Center or Right stage!
+                // M5-2: Resample local wallpaper luminance in-memory (zero disk I/O) after moving any stage panel!
                 RefreshWallpaperTheme(forceRequerySource: false);
             }
             moved = false;
         };
-        grip.MouseEnter += (_, _) => grip.Cursor = layout.Stage.LockPositions ? Cursors.Arrow : Cursors.SizeAll;
-        grip.MouseLeftButtonUp += (_, _) => { if (grip.IsMouseCaptured) grip.ReleaseMouseCapture(); };
+        if (!preserveCursor)
+            grip.MouseEnter += (_, _) => grip.Cursor = layout.Stage.LockPositions ? Cursors.Arrow : Cursors.SizeAll;
+        grip.MouseLeftButtonUp += (_, e) =>
+        {
+            bool wasMoved = moved;
+            if (grip.IsMouseCaptured) grip.ReleaseMouseCapture();
+            if (wasMoved) e.Handled = true;
+        };
     }
 
     private (double X, double Y) SnapStagePositionWithGuides(
-        StageLayoutPlan plan, bool right, double x, double y, double w, double h, MonitorLayoutService.DisplayInfo display)
+        StageLayoutPlan plan, StageRegion region, double x, double y, double w, double h, MonitorLayoutService.DisplayInfo display)
     {
-        var snapped = ComputeStageSnap(plan, right, x, y, w, h, out var gx, out var gy);
+        var snapped = ComputeStageSnap(plan, region, x, y, w, h, out var gx, out var gy);
         if (gx is not null || gy is not null)
         {
             snapGuideWindow ??= new SnapGuideWindow();
@@ -128,15 +176,15 @@ public partial class App
 
     private void HideStageSnapGuides() => snapGuideWindow?.HideGuides();
 
-    private void RecordLayoutUndo(bool right, StagePosition? prior)
+    private void RecordLayoutUndo(StageRegion region, StagePosition? prior)
     {
-        var snap = right
-            ? (layout.Stage.CenterPosition, prior)
-            : (prior, layout.Stage.RightPosition);
-        PushLayoutUndoSnapshot(snap.Item1, snap.Item2);
+        var c = region == StageRegion.Center ? prior : layout.Stage.CenterPosition;
+        var r = region == StageRegion.Right ? prior : layout.Stage.RightPosition;
+        var m = region == StageRegion.Media ? prior : layout.Stage.MediaPosition;
+        PushLayoutUndoSnapshot(c, r, m);
     }
 
-    internal void PushLayoutUndoSnapshot(StagePosition? center, StagePosition? right)
+    internal void PushLayoutUndoSnapshot(StagePosition? center, StagePosition? right, StagePosition? media = null)
     {
         if (layoutUndoStack.Count >= 12)
         {
@@ -144,15 +192,16 @@ public partial class App
             layoutUndoStack.Clear();
             foreach (var item in kept) layoutUndoStack.Push(item);
         }
-        layoutUndoStack.Push((center, right));
+        layoutUndoStack.Push((center, right, media));
     }
 
     internal bool UndoLastLayoutOperation()
     {
         if (layout.Stage.LockPositions || layoutUndoStack.Count == 0) return false;
-        var (prevCenter, prevRight) = layoutUndoStack.Pop();
+        var (prevCenter, prevRight, prevMedia) = layoutUndoStack.Pop();
         layout.Stage.CenterPosition = prevCenter;
         layout.Stage.RightPosition = prevRight;
+        layout.Stage.MediaPosition = prevMedia;
         LayoutAndRenderStage(rerenderContent: false);
         RefreshWallpaperTheme(forceRequerySource: false);
         QueueSave();
@@ -162,7 +211,7 @@ public partial class App
     internal void ResetCenterPosition()
     {
         if (layout.Stage.LockPositions || layout.Stage.CenterPosition is null) return;
-        PushLayoutUndoSnapshot(layout.Stage.CenterPosition, layout.Stage.RightPosition);
+        PushLayoutUndoSnapshot(layout.Stage.CenterPosition, layout.Stage.RightPosition, layout.Stage.MediaPosition);
         layout.Stage.CenterPosition = null;
         LayoutAndRenderStage(rerenderContent: false);
         RefreshWallpaperTheme(forceRequerySource: false);
@@ -172,8 +221,18 @@ public partial class App
     internal void ResetRightPosition()
     {
         if (layout.Stage.LockPositions || layout.Stage.RightPosition is null) return;
-        PushLayoutUndoSnapshot(layout.Stage.CenterPosition, layout.Stage.RightPosition);
+        PushLayoutUndoSnapshot(layout.Stage.CenterPosition, layout.Stage.RightPosition, layout.Stage.MediaPosition);
         layout.Stage.RightPosition = null;
+        LayoutAndRenderStage(rerenderContent: false);
+        RefreshWallpaperTheme(forceRequerySource: false);
+        QueueSave();
+    }
+
+    internal void ResetMediaPosition()
+    {
+        if (layout.Stage.LockPositions || layout.Stage.MediaPosition is null) return;
+        PushLayoutUndoSnapshot(layout.Stage.CenterPosition, layout.Stage.RightPosition, layout.Stage.MediaPosition);
+        layout.Stage.MediaPosition = null;
         LayoutAndRenderStage(rerenderContent: false);
         RefreshWallpaperTheme(forceRequerySource: false);
         QueueSave();
@@ -190,9 +249,15 @@ public partial class App
 
     internal static (double X, double Y) ComputeStageSnap(
         StageLayoutPlan plan, bool right, double x, double y, double w, double h,
+        out double? guideX, out double? guideY) =>
+        ComputeStageSnap(plan, right ? StageRegion.Right : StageRegion.Center, x, y, w, h, out guideX, out guideY);
+
+    internal static (double X, double Y) ComputeStageSnap(
+        StageLayoutPlan plan, StageRegion region, double x, double y, double w, double h,
         out double? guideX, out double? guideY)
     {
         const double Tol = 10.0;
+        const double StackGap = 12.0;
         double? gx = null;
         double? gy = null;
 
@@ -219,12 +284,21 @@ public partial class App
         TryY(plan.WorkH - plan.OuterMarginY - h, plan.WorkH - plan.OuterMarginY);
         TryY((plan.WorkH - h) / 2.0, plan.WorkH / 2.0);
 
-        // Sibling panel edges
-        var other = right ? plan.Center.Bounds : plan.Right.Bounds;
-        TryX(other.Left, other.Left);
-        TryX(other.Right - w, other.Right);
-        TryY(other.Top, other.Top);
-        TryY(other.Bottom - h, other.Bottom);
+        // Snap to all other visible stage panels (edges + clean 12 DIP vertical stacking gap)
+        void SnapToSibling(DipRect other)
+        {
+            if (other.Width <= 1 || other.Height <= 1) return;
+            TryX(other.Left, other.Left);
+            TryX(other.Right - w, other.Right);
+            TryY(other.Top, other.Top);
+            TryY(other.Bottom - h, other.Bottom);
+            TryY(other.Bottom + StackGap, other.Bottom + StackGap);
+            TryY(other.Top - StackGap - h, other.Top - StackGap);
+        }
+
+        if (region != StageRegion.Center) SnapToSibling(plan.Center.Bounds);
+        if (region != StageRegion.Right) SnapToSibling(plan.Right.Bounds);
+        if (region != StageRegion.Media && plan.Media.Visible) SnapToSibling(plan.Media.Bounds);
 
         guideX = gx;
         guideY = gy;
@@ -366,6 +440,7 @@ public partial class App
     {
         centerWindow?.ApplySettings(animate);
         rightWindow?.ApplySettings(animate);
+        mediaWindow?.ApplySettings(animate);
         foreach (var w in windows) w.ApplySettings();
     }
 

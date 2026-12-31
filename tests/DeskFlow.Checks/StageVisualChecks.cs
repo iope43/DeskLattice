@@ -65,13 +65,15 @@ internal static class StageVisualChecks
             "detach from favorite updates game and launch chain");
         var rail = new ShortcutRailWindow(app, () => { });
         var right = new RightStageWindow(app, () => { });
+        var mediaWin = new MediaStageWindow(app, () => { });
         doc.Settings.BoxOpacity = 0;
         center.ApplySettings();
         right.ApplySettings();
+        mediaWin.ApplySettings();
         // P1-6: Verify zero-opacity player contract in both idle and active states
-        check(right.MediaPlayer.Background is SolidColorBrush idleHit && idleHit.Color.A == 1,
+        check(mediaWin.MediaPlayer.Background is SolidColorBrush idleHit && idleHit.Color.A == 1,
             "m4 P1-6 zero opacity idle media player uses one-alpha HitSurface");
-        right.UpdateMedia(MediaSnapshot.Empty with
+        mediaWin.UpdateMedia(MediaSnapshot.Empty with
         {
             HasSession = true,
             SourceAppId = "cloudmusic.exe",
@@ -83,9 +85,9 @@ internal static class StageVisualChecks
             Position = TimeSpan.FromMinutes(1),
             DominantTint = Color.FromRgb(180, 60, 40)
         });
-        check(right.MediaPlayer.Background is SolidColorBrush activeHit && activeHit.Color.A == 1,
+        check(mediaWin.MediaPlayer.Background is SolidColorBrush activeHit && activeHit.Color.A == 1,
             "m4 P1-6 zero opacity active media player strictly uses one-alpha HitSurface");
-        right.UpdateMedia(MediaSnapshot.Empty);
+        mediaWin.UpdateMedia(MediaSnapshot.Empty);
         foreach (var (w,h) in new[] { (1707,1019), (1920,1040), (1536,824), (1366,728),
                                       (1280,680), (1097,577), (1093,574), (911,472), (781,399) })
         {
@@ -96,6 +98,7 @@ internal static class StageVisualChecks
                 .Select(id => new FavoriteRef {RefId=id}).ToList();
             center.RenderFavorites(c,app.Images);
             right.RenderCategories(r,app.Images);
+            mediaWin.Place(plan.Media);
             rail.Render(plan.Left,app.Images,app.SystemIcons);
             var root = (Grid)center.Content;
             var pixels = Draw(root,c.Bounds);
@@ -108,8 +111,9 @@ internal static class StageVisualChecks
             check(edge.Y <= scroll.ActualHeight+1 && edge.X <= scroll.ActualWidth+1 && scroll.ScrollableHeight <= 1, "favorites fit viewport");
             var y = card.TranslatePoint(new Point(),root).Y;
             check(Alpha(pixels,5,y-6)==0 && Alpha(pixels,5,y+30)>0,"center gap transparent and card interactive");
+            check(plan.Media.Visible && !plan.Media.Bounds.Intersects(r.Bounds) &&
+                  plan.Media.Bounds.Bottom < r.Bounds.Top, "media window separated cleanly above right categories");
             var side = Draw((Grid)right.Content,r.Bounds);
-            check(Alpha(side,10,r.MediaLocalRect.Height+3)==0,"right gap transparent");
             if (r.CategoryColumns == 2 && r.CategoryRows >= 2)
             {
                 double pillGapX = r.Bounds.Width / 2.0;
@@ -119,14 +123,25 @@ internal static class StageVisualChecks
             }
             var left = Draw((Grid)rail.Content,plan.Left.Bounds);
             check(Alpha(left,plan.Left.CellWidth+1,10)==0,"rail column gap transparent");
-            var pinned = new StageConfig { LockPositions = true, CenterPosition = new(.35,.05), RightPosition = new(.95,.95) };
+            var pinned = new StageConfig { LockPositions = true, CenterPosition = new(.35,.05), RightPosition = new(.95,.95), MediaPosition = new(.05,.85) };
             var saved = System.Text.Json.JsonSerializer.Serialize(pinned);
             var reloaded = System.Text.Json.JsonSerializer.Deserialize<StageConfig>(saved)!;
             var placed = DeskFlow.App.PositionStage(plan,reloaded);
             check(reloaded.LockPositions && reloaded.CenterPosition == pinned.CenterPosition &&
+                reloaded.MediaPosition == pinned.MediaPosition &&
                 placed.Right.Bounds.Right <= w && placed.Right.Bounds.Bottom <= h &&
+                placed.Media.Bounds.Right <= w && placed.Media.Bounds.Bottom <= h &&
                 placed.Center.Bounds.Right <= w && placed.Center.Bounds.Bottom <= h, "lock and saved positions survive work area changes");
         }
+
+        // Verify Three-Column Center favorites collapse keeps clock anchored and shrinks card cleanly
+        var expandedCenterPlan = ResponsiveLayoutEngine.Compute(1707, 1019, new StageLayoutInput(CenterFavoritesCollapsed: false));
+        var collapsedCenterPlan = ResponsiveLayoutEngine.Compute(1707, 1019, new StageLayoutInput(CenterFavoritesCollapsed: true));
+        check(Math.Abs(expandedCenterPlan.Center.Bounds.Y - collapsedCenterPlan.Center.Bounds.Y) < 0.01 &&
+              collapsedCenterPlan.Center.FavoritesCollapsed &&
+              collapsedCenterPlan.Center.FavoritesLocalRect.Height <= 44 &&
+              collapsedCenterPlan.Center.Bounds.Height < expandedCenterPlan.Center.Bounds.Height - 150,
+            "three-column center favorites collapse keeps clock anchored and folds card to header bar");
 
         // M5-5 extended WPF layout matrix: 781x399, 1093x574, 1707x1019 with Date+Weekday, Long City, Full Favorites, Active Player, Expanded Category!
         doc.Settings.BoxOpacity = 0.35;
@@ -151,10 +166,11 @@ internal static class StageVisualChecks
             EndTime = TimeSpan.FromMinutes(3),
             Position = TimeSpan.FromMinutes(1)
         };
-        right.UpdateAudio(new AudioVolumeSnapshot(true, 0.6f, false, 1));
-        right.UpdateMedia(activeMedia);
+        mediaWin.UpdateAudio(new AudioVolumeSnapshot(true, 0.6f, false, 1));
+        mediaWin.UpdateMedia(activeMedia);
         center.ApplySettings();
         right.ApplySettings();
+        mediaWin.ApplySettings();
 
         foreach (var (w, h) in new[] { (781, 399), (1093, 574), (1707, 1019) })
         {
@@ -173,6 +189,7 @@ internal static class StageVisualChecks
             center.RenderFavorites(plan.Center, app.Images);
             center.UpdateWeather(longCitySnap, WeatherStateKind.Ready);
             right.RenderCategories(plan.Right, app.Images);
+            mediaWin.Place(plan.Media);
 
             var cRoot = (Grid)center.Content;
             var cPixels = Draw(cRoot, plan.Center.Bounds);
@@ -183,32 +200,37 @@ internal static class StageVisualChecks
             check(center.ClockWeather.WeatherPillElement.ActualWidth <= plan.Center.Bounds.Width + 0.5,
                 $"m5-5 {w}x{h} long city pill fits strictly inside center width");
 
-            var rPixels = Draw((Grid)right.Content, plan.Right.Bounds);
-            check(Alpha(rPixels, 10, plan.Right.MediaLocalRect.Height + 3) == 0,
-                $"m5-5 {w}x{h} active-player+expanded-category right gap alpha==0");
+            check(plan.Media.Visible && !plan.Media.Bounds.Intersects(plan.Right.Bounds) &&
+                  plan.Media.Bounds.Bottom + plan.Right.MediaToCategoriesGap <= plan.Right.Bounds.Top + 0.5,
+                $"m5-5 {w}x{h} active-player window sits cleanly above expanded-category window");
         }
 
         typeof(DeskFlow.App).GetField("centerWindow", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(app, center);
+        typeof(DeskFlow.App).GetField("rightWindow", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(app, right);
+        typeof(DeskFlow.App).GetField("mediaWindow", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(app, mediaWin);
         doc.Stage.Sidebar = true;
         doc.Stage.Favorites = doc.Items.Keys.Take(12).Select(id => new FavoriteRef { RefId = id }).ToList();
         foreach (var (sw,sh) in new[] { (1707,1019), (1366,728), (781,399) })
         {
-            var sidePlan = RightStageWindow.SidebarLayout(ResponsiveLayoutEngine.Compute(sw,sh));
+            doc.Stage.SidebarIconsCollapsed = false;
+            var sidePlan = RightStageWindow.SidebarLayout(ResponsiveLayoutEngine.Compute(sw,sh), iconsCollapsed: false);
             center.Place(sidePlan.Center);
+            mediaWin.Place(sidePlan.Media);
             right.Place(sidePlan.Right);
             right.RenderCategories(sidePlan.Right, app.Images);
             var sidebar = (Grid)right.Content;
             Draw(sidebar, sidePlan.Right.Bounds);
-            var launcher = (Grid)sidebar.Children[^1];
-            var tabs = (WrapPanel)launcher.Children[1];
-            var grid = (WrapPanel)((ScrollViewer)launcher.Children[2]).Content;
-            var box = (TextBox)((Grid)((Border)launcher.Children[0]).Child).Children[2];
+            var tabs = right.SidebarTabsPanel;
+            var grid = right.SidebarTilesPanel;
+            var box = right.SidebarSearchBox;
             check(sidePlan.Center.Bounds.Right < sidePlan.Right.Bounds.Left &&
+                sidePlan.Media.Visible && !sidePlan.Media.Bounds.Intersects(sidePlan.Right.Bounds) &&
+                sidePlan.Media.Bounds.Bottom < sidePlan.Right.Bounds.Top &&
                 ((Grid)center.Content).Children[1].Visibility == Visibility.Collapsed &&
                 grid.Children.Count == 12 && grid.Children[3].TranslatePoint(new Point(), grid).Y == 0 &&
                 grid.Children[4].TranslatePoint(new Point(), grid).Y > 0 && tabs.Children.Count == doc.Fences.Count+1,
-                $"sidebar {sw}: clock clear and four columns");
-            check(Grid.GetRow(tabs) == 1 && launcher.Children.Count == 3, "sidebar find field above tabs");
+                $"sidebar {sw}: media separated cleanly, clock clear, and four columns");
+            check(Grid.GetRow(tabs) == 1, "sidebar find field above tabs");
             box.Text = "应用程序示例 29";
             check(grid.Children.Count == 1, "sidebar searches all items");
             box.Clear();
@@ -221,7 +243,25 @@ internal static class StageVisualChecks
                 System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
                 { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
             check(grid.Children.Count == 12, "sidebar restores favorites after changing tabs");
+
+            // Collapsed search-pill mode + auto-expand while typing search
+            doc.Stage.SidebarIconsCollapsed = true;
+            right.SyncSidebarCollapseState();
+            var collapsedSidePlan = RightStageWindow.SidebarLayout(ResponsiveLayoutEngine.Compute(sw, sh), iconsCollapsed: true);
+            right.Place(collapsedSidePlan.Right);
+            check(right.IsSidebarEffectivelyCollapsed &&
+                  collapsedSidePlan.Right.Bounds.Height <= 56 &&
+                  Math.Abs(collapsedSidePlan.Media.Bounds.Y - sidePlan.Media.Bounds.Y) < 0.01 &&
+                  tabs.Visibility == Visibility.Collapsed,
+                $"sidebar {sw}: collapsed icons fold into compact 54 DIP search bar without moving player");
+            box.Text = "应用程序示例 29";
+            check(!right.IsSidebarEffectivelyCollapsed && tabs.Visibility == Visibility.Visible && grid.Children.Count == 1,
+                $"sidebar {sw}: typing in collapsed search bar auto-expands results");
+            box.Clear();
+            check(right.IsSidebarEffectivelyCollapsed && tabs.Visibility == Visibility.Collapsed,
+                $"sidebar {sw}: clearing search restores collapsed search bar");
         }
+        doc.Stage.SidebarIconsCollapsed = false;
         doc.Stage.Sidebar = false;
         // SettingsWindow 6-page layout verification (zero negative/overflow sizes)
         var settingsWin = new SettingsWindow(app);

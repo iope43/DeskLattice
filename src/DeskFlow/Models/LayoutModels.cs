@@ -91,9 +91,13 @@ public sealed class StageConfig
     public bool? Sidebar { get; set; }
     public StagePosition? OtherClock { get; set; }
     public StagePosition? OtherPanel { get; set; }
+    public StagePosition? OtherMedia { get; set; }
     public bool LockPositions { get; set; }
     public StagePosition? CenterPosition { get; set; }
     public StagePosition? RightPosition { get; set; }
+    public StagePosition? MediaPosition { get; set; }
+    public bool SidebarIconsCollapsed { get; set; }
+    public bool CenterFavoritesCollapsed { get; set; }
     public bool LeftRailInitialized { get; set; }
     public bool FavoritesInitialized { get; set; }
     public List<RailSlotRef> LeftRailSlots { get; set; } = [];
@@ -146,6 +150,9 @@ public sealed class LayoutProfile
     public bool? Sidebar { get; set; }
     public StagePosition? CenterPosition { get; set; }
     public StagePosition? RightPosition { get; set; }
+    public StagePosition? MediaPosition { get; set; }
+    public bool SidebarIconsCollapsed { get; set; }
+    public bool CenterFavoritesCollapsed { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string Name { get; set; } = "";
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;

@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using DeskFlow.Services;
@@ -9,6 +10,12 @@ namespace DeskFlow.UI;
 
 internal sealed class TranslationConfigWindow : Flyout
 {
+    private const string EyeOpenPath =
+        "M2,12 C4.8,7.2 8.2,5 12,5 C15.8,5 19.2,7.2 22,12 C19.2,16.8 15.8,19 12,19 C8.2,19 4.8,16.8 2,12 Z M12,9 A3,3 0 1 0 12,15 A3,3 0 1 0 12,9 Z";
+
+    private const string EyeOffPath =
+        "M3,3 L21,21 M10.6,5.2 C11.1,5.1 11.5,5 12,5 C15.8,5 19.2,7.2 22,12 C21.1,13.5 20,14.8 18.8,15.8 M14.8,18.4 C13.9,18.8 13,19 12,19 C8.2,19 4.8,16.8 2,12 C3.1,10.1 4.5,8.5 6.1,7.3 M9.9,9.9 A3,3 0 0 0 14.1,14.1";
+
     private sealed record ProviderItem(TranslationProviderKind Kind, string Label);
     private sealed record TargetLangItem(string Code, string Label);
 
@@ -20,7 +27,10 @@ internal sealed class TranslationConfigWindow : Flyout
     private readonly TextBlock modelLabel;
     private readonly TextBox modelBox;
     private readonly TextBlock apiKeyLabel;
+    private readonly Grid apiKeyRow;
     private readonly PasswordBox apiKeyBox;
+    private readonly TextBox apiKeyPlainBox;
+    private readonly Button toggleKeyBtn;
     private readonly TextBlock keyHintText;
     private readonly TextBlock modeHintText;
     private readonly TextBlock statusText;
@@ -28,6 +38,7 @@ internal sealed class TranslationConfigWindow : Flyout
     private readonly Button deleteBtn;
     private readonly Button saveBtn;
     private readonly Button saveEnableBtn;
+    private bool isApiKeyVisible;
     private CancellationTokenSource? testCts;
 
     internal bool Changed { get; private set; }
@@ -111,16 +122,46 @@ internal sealed class TranslationConfigWindow : Flyout
             Background = Over,
             Foreground = Ink,
             CaretBrush = Ink,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Padding = new Thickness(10, 7, 10, 7),
             FontSize = 13.5,
-            MaxLength = 512,
-            Margin = new Thickness(0, 4, 0, 4)
+            MaxLength = 512
         };
+        apiKeyPlainBox = Input();
+        apiKeyPlainBox.MaxLength = 512;
+        apiKeyPlainBox.Visibility = Visibility.Collapsed;
+
+        toggleKeyBtn = new Button
+        {
+            Style = (Style)Application.Current.FindResource("SoftButton"),
+            Background = Over,
+            BorderBrush = Edge,
+            BorderThickness = new Thickness(1),
+            Width = 36,
+            Padding = new Thickness(0),
+            Margin = new Thickness(6, 0, 0, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        toggleKeyBtn.Click += (_, _) => SetApiKeyVisible(!isApiKeyVisible, focusInput: true);
+        UpdateKeyVisibilityButton();
+
+        apiKeyRow = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+        apiKeyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        apiKeyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(apiKeyBox, 0);
+        Grid.SetColumn(apiKeyPlainBox, 0);
+        Grid.SetColumn(toggleKeyBtn, 1);
+        apiKeyRow.Children.Add(apiKeyBox);
+        apiKeyRow.Children.Add(apiKeyPlainBox);
+        apiKeyRow.Children.Add(toggleKeyBtn);
+
         keyHintText = Text("", 11.5, Muted);
         keyHintText.TextWrapping = TextWrapping.Wrap;
         keyHintText.Margin = new Thickness(0, 0, 0, 10);
         Panel.Children.Add(apiKeyLabel);
-        Panel.Children.Add(apiKeyBox);
+        Panel.Children.Add(apiKeyRow);
         Panel.Children.Add(keyHintText);
 
         // Hint card (Local LibreTranslate model requirement OR Cloud DPAPI/privacy notice)
@@ -174,7 +215,7 @@ internal sealed class TranslationConfigWindow : Flyout
         {
             testCts?.Cancel();
             testCts?.Dispose();
-            apiKeyBox.Clear();
+            ClearApiKeyInput();
         };
     }
 
@@ -183,6 +224,53 @@ internal sealed class TranslationConfigWindow : Flyout
 
     private string SelectedTargetCode =>
         targetLangBox.SelectedValue as string ?? I18n.AutoCode;
+
+    private string CurrentApiKeyInput =>
+        isApiKeyVisible ? apiKeyPlainBox.Text : apiKeyBox.Password;
+
+    private void UpdateKeyVisibilityButton()
+    {
+        string label = I18n.T(isApiKeyVisible ? "trans.dialog.hide_key" : "trans.dialog.show_key");
+        toggleKeyBtn.Content = VectorIcon(isApiKeyVisible ? EyeOffPath : EyeOpenPath, 15, Muted, 1.75);
+        toggleKeyBtn.ToolTip = label;
+        AutomationProperties.SetName(toggleKeyBtn, label);
+    }
+
+    private void SetApiKeyVisible(bool visible, bool focusInput)
+    {
+        if (isApiKeyVisible == visible)
+            return;
+
+        isApiKeyVisible = visible;
+        if (visible)
+        {
+            apiKeyPlainBox.Text = apiKeyBox.Password;
+            apiKeyBox.Visibility = Visibility.Collapsed;
+            apiKeyPlainBox.Visibility = Visibility.Visible;
+            if (focusInput)
+            {
+                apiKeyPlainBox.Focus();
+                apiKeyPlainBox.CaretIndex = apiKeyPlainBox.Text.Length;
+            }
+        }
+        else
+        {
+            apiKeyBox.Password = apiKeyPlainBox.Text;
+            apiKeyPlainBox.Clear();
+            apiKeyPlainBox.Visibility = Visibility.Collapsed;
+            apiKeyBox.Visibility = Visibility.Visible;
+            if (focusInput)
+                apiKeyBox.Focus();
+        }
+        UpdateKeyVisibilityButton();
+    }
+
+    private void ClearApiKeyInput()
+    {
+        apiKeyBox.Clear();
+        apiKeyPlainBox.Clear();
+        SetApiKeyVisible(false, focusInput: false);
+    }
 
     private void LoadSelectedProviderFields()
     {
@@ -200,9 +288,9 @@ internal sealed class TranslationConfigWindow : Flyout
         modelBox.Text = !string.IsNullOrWhiteSpace(saved?.Model) ? saved.Model : spec.DefaultModel;
 
         apiKeyLabel.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
-        apiKeyBox.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
+        apiKeyRow.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
         keyHintText.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
-        apiKeyBox.Clear();
+        ClearApiKeyInput();
 
         if (!isLocal)
         {
@@ -254,7 +342,7 @@ internal sealed class TranslationConfigWindow : Flyout
             }
             else
             {
-                string key = apiKeyBox.Password.Trim();
+                string key = TranslationProviderCatalog.NormalizeAndValidateApiKey(CurrentApiKeyInput, allowEmpty: true);
                 if (key.Length == 0)
                     key = TranslationConfigStore.DecryptApiKey(settings, kind);
                 var service = new CloudTranslation(kind, baseUrlBox.Text, modelBox.Text, key, targetLang);
@@ -303,11 +391,11 @@ internal sealed class TranslationConfigWindow : Flyout
             }
 
             settings.TargetLanguage = SelectedTargetCode;
-            TranslationConfigStore.UpsertProfile(settings, kind, baseUrlBox.Text, modelBox.Text, apiKeyBox.Password);
+            TranslationConfigStore.UpsertProfile(settings, kind, baseUrlBox.Text, modelBox.Text, CurrentApiKeyInput);
             if (enableNow)
                 settings.ActiveProvider = kind.ToString();
             TranslationConfigStore.Save(settings);
-            apiKeyBox.Clear();
+            ClearApiKeyInput();
             Changed = true;
             ActivatedNow = enableNow;
             DialogResult = true;

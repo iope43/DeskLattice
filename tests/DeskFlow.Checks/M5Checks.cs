@@ -1139,6 +1139,23 @@ internal static class M5Checks
         doc.Stage.LockPositions = false;
         check(app.UndoLastLayoutOperation() && Math.Abs(doc.Stage.CenterPosition!.X - 0.30) < 0.001,
             "m5-4 layout undo restores previous stage position when unlocked");
+
+        // 6. Separated Media stage snaps to Right panel edges/stack gap and supports independent undo
+        var (mediaSnapX, mediaSnapY) = DeskFlow.App.ComputeStageSnap(
+            plan, DeskFlow.StageRegion.Media,
+            x: plan.Right.Bounds.Left + 5,
+            y: plan.Right.Bounds.Top - 12 - plan.Media.Bounds.Height + 4,
+            plan.Media.Bounds.Width, plan.Media.Bounds.Height,
+            out var mgx, out var mgy);
+        check(mgx is not null && mgy is not null &&
+              Math.Abs(mediaSnapX - plan.Right.Bounds.Left) < 0.1 &&
+              Math.Abs(mediaSnapY - (plan.Right.Bounds.Top - 12 - plan.Media.Bounds.Height)) < 0.1,
+            "m5-4 separated Media stage snaps to icons panel edge and 12 DIP vertical stack gap");
+
+        doc.Stage.MediaPosition = new StagePosition(0.12, 0.25);
+        app.PushLayoutUndoSnapshot(doc.Stage.CenterPosition, doc.Stage.RightPosition, new StagePosition(0.65, 0.15));
+        check(app.UndoLastLayoutOperation() && Math.Abs(doc.Stage.MediaPosition!.X - 0.65) < 0.001,
+            "m5-4 layout undo restores independent MediaPosition");
     }
 
     // --- Real WPF Offscreen Screenshot Generator for M5 Visual Verification ---
@@ -1336,14 +1353,16 @@ internal static class M5Checks
         var railWin = new ShortcutRailWindow(app, () => { });
         var centerWin = new CenterStageWindow(app, () => { });
         var rightWin = new RightStageWindow(app, () => { });
+        var mediaWin = new MediaStageWindow(app, () => { });
         centerWin.ApplySettings();
         rightWin.ApplySettings();
+        mediaWin.ApplySettings();
         railWin.Render(plan.Left, app.Images, app.SystemIcons);
         centerWin.RenderFavorites(plan.Center, app.Images);
         centerWin.UpdateWeather(weather, WeatherStateKind.Ready);
         centerWin.ClockWeather.UpdateClock(new DateTime(2026, 12, 29, 9, 41, 0), forceDateRefresh: true);
-        rightWin.UpdateAudio(new AudioVolumeSnapshot(true, 0.62f, false, 1));
-        rightWin.UpdateMedia(media);
+        mediaWin.UpdateAudio(new AudioVolumeSnapshot(true, 0.62f, false, 1));
+        mediaWin.UpdateMedia(media);
         rightWin.RenderCategories(plan.Right, app.Images);
 
         var canvas = new Canvas { Width = workW, Height = workH };
@@ -1363,6 +1382,8 @@ internal static class M5Checks
         MountWindowContent(railWin, plan.Left.Bounds);
         MountWindowContent(centerWin, plan.Center.Bounds);
         MountWindowContent(rightWin, plan.Right.Bounds);
+        if (plan.Media.Visible)
+            MountWindowContent(mediaWin, plan.Media.Bounds);
 
         canvas.Measure(new Size(workW, workH));
         canvas.Arrange(new Rect(0, 0, workW, workH));

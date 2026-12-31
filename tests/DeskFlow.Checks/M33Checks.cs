@@ -324,25 +324,25 @@ internal static class M33Checks
         Canvas.SetTop(centerGrid, plan.Center.Bounds.Y);
         canvas.Children.Add(centerGrid);
 
-        // 3. Right Stage (reusing REAL production MediaPlayerWidget + CollapsibleCategoryPanel!)
-        var rightGrid = new Grid { Width = plan.Right.Bounds.Width, Height = plan.Right.Bounds.Height, Background = null };
-        rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(plan.Right.MediaLocalRect.Height) });
-        rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(plan.Right.MediaToCategoriesGap) });
-        rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
+        // 3. Independent Media & Right Stage (reusing REAL production MediaPlayerWidget + CollapsibleCategoryPanel!)
         using var player = new MediaPlayerWidget(startTimer: false);
+        player.Width = plan.Media.Bounds.Width;
+        player.Height = plan.Media.Bounds.Height;
         player.ApplySettings(doc.Settings.BoxOpacity, doc.Settings.ShowBorders);
         player.RenderSnapshot(sampleMedia);
-        Grid.SetRow(player, 0);
-        rightGrid.Children.Add(player);
+        if (plan.Media.Visible)
+        {
+            Canvas.SetLeft(player, plan.Media.Bounds.X);
+            Canvas.SetTop(player, plan.Media.Bounds.Y);
+            canvas.Children.Add(player);
+        }
 
+        catPanel.Width = plan.Right.Bounds.Width;
+        catPanel.Height = plan.Right.Bounds.Height;
         catPanel.Render(doc, activeIds, itemIcons, plan.Right);
-        Grid.SetRow(catPanel, 2);
-        rightGrid.Children.Add(catPanel);
-
-        Canvas.SetLeft(rightGrid, plan.Right.Bounds.X);
-        Canvas.SetTop(rightGrid, plan.Right.Bounds.Y);
-        canvas.Children.Add(rightGrid);
+        Canvas.SetLeft(catPanel, plan.Right.Bounds.X);
+        Canvas.SetTop(catPanel, plan.Right.Bounds.Y);
+        canvas.Children.Add(catPanel);
 
         canvas.Measure(new Size(workW, workH));
         canvas.Arrange(new Rect(0, 0, workW, workH));

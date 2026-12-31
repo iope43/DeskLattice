@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -32,6 +33,7 @@ internal sealed class CenterStageWindow : Window
     private readonly Border favDivider;
     private readonly TextBlock favTitleText;
     private readonly Button favAddBtn;
+    private readonly Button favCollapseBtn;
     private readonly Button favMoreBtn;
     private readonly ScrollViewer favScroll;
     private readonly WrapPanel favPanel;
@@ -69,7 +71,7 @@ internal sealed class CenterStageWindow : Window
         root.RowDefinitions.Add(favRow);
 
         clockWeather = new ClockWeatherWidget();
-        app.EnableStageDrag(clockWeather.ClockGrip, this, false);
+        app.EnableStageDrag(clockWeather.ClockGrip, this, StageRegion.Center);
         clockWeather.PickCityRequested += () => app.OpenWeatherCityPicker();
         clockWeather.RefreshRequested += () => _ = app.RefreshWeatherNowAsync();
         clockWeather.AutoLocateToggled += enabled => app.SetWeatherAutoLocate(enabled);
@@ -84,6 +86,8 @@ internal sealed class CenterStageWindow : Window
         DockPanel.SetDock(actions, Dock.Right);
 
         favAddBtn = CreateHeaderIconButton("\uE710", I18n.T("stage.add_favorite"), () => app.ManageFavoritesInteractive());
+        favCollapseBtn = CreateHeaderIconButton("\uE70E", I18n.T("stage.collapse_favorites"),
+            () => app.SetCenterFavoritesCollapsed(!app.Document.Stage.CenterFavoritesCollapsed));
         favMoreBtn = CreateHeaderIconButton("\uE712", I18n.T("stage.more_actions"), null);
         favMoreBtn.Click += (_, _) =>
         {
@@ -92,6 +96,7 @@ internal sealed class CenterStageWindow : Window
             favMoreBtn.ContextMenu.IsOpen = true;
         };
         actions.Children.Add(favAddBtn);
+        actions.Children.Add(favCollapseBtn);
         actions.Children.Add(favMoreBtn);
         headerBar.Children.Add(actions);
 
@@ -106,7 +111,7 @@ internal sealed class CenterStageWindow : Window
             Effect = TileVisuals.CardLabelShadow()
         };
         headerBar.Children.Add(favTitleText);
-        app.EnableStageDrag(headerBar, this, false);
+        app.EnableStageDrag(headerBar, this, StageRegion.Center);
 
         favDivider = new Border
         {
@@ -179,8 +184,21 @@ internal sealed class CenterStageWindow : Window
         favTitleText.Text = I18n.T("stage.favorites");
         favAddBtn.ToolTip = I18n.T("stage.add_favorite");
         favMoreBtn.ToolTip = I18n.T("stage.more_actions");
+        ApplyFavoritesCollapseVisuals();
         clockWeather.ApplyLanguage();
         RenderFavorites(currentMetrics, app.Images);
+    }
+
+    private void ApplyFavoritesCollapseVisuals()
+    {
+        bool collapsed = !app.Sidebar && app.Document.Stage.CenterFavoritesCollapsed;
+        string label = I18n.T(collapsed ? "stage.expand_favorites" : "stage.collapse_favorites");
+        favCollapseBtn.Content = collapsed ? "\uE70D" : "\uE70E";
+        favCollapseBtn.ToolTip = label;
+        AutomationProperties.SetName(favCollapseBtn, label);
+        bool showBorder = app.Options.ShowBorders && TileVisuals.Palette.BorderStrength > 0.001;
+        favDivider.Visibility = !collapsed && showBorder ? Visibility.Visible : Visibility.Collapsed;
+        favScroll.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
     }
 
     internal void ApplySettings(bool animate = false)
@@ -192,7 +210,6 @@ internal sealed class CenterStageWindow : Window
         bool showBorder = s.ShowBorders && TileVisuals.Palette.BorderStrength > 0.001;
         favCard.BorderBrush = TileVisuals.DynamicGlassRim(showBorder);
         favDivider.Background = TileVisuals.DynamicDivider(showBorder);
-        favDivider.Visibility = showBorder ? Visibility.Visible : Visibility.Collapsed;
 
         var ink = TileVisuals.DynamicPrimaryInk();
         var shadow = TileVisuals.CardLabelShadow();
@@ -200,8 +217,11 @@ internal sealed class CenterStageWindow : Window
         favTitleText.Effect = shadow;
         favAddBtn.Foreground = ink;
         favAddBtn.Effect = shadow;
+        favCollapseBtn.Foreground = ink;
+        favCollapseBtn.Effect = shadow;
         favMoreBtn.Foreground = ink;
         favMoreBtn.Effect = shadow;
+        ApplyFavoritesCollapseVisuals();
         clockWeather.ApplyPalette();
 
         bool nowLight = TileVisuals.Palette.IsLightGlass;
@@ -228,6 +248,7 @@ internal sealed class CenterStageWindow : Window
         Width = metrics.Bounds.Width;
         Height = metrics.Bounds.Height;
         favCard.Visibility = app.Sidebar ? Visibility.Collapsed : Visibility.Visible;
+        ApplyFavoritesCollapseVisuals();
         clockWeather.ClockGrip.IsHitTestVisible = app.Sidebar;
         clockWeather.HorizontalAlignment = app.Sidebar ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         foreach (FrameworkElement part in clockWeather.Children)
@@ -262,9 +283,10 @@ internal sealed class CenterStageWindow : Window
         currentMetrics = metrics;
         clockWeather.ApplyMetrics(metrics);
         gapRow.Height = new GridLength(metrics.WeatherFavoritesGap);
+        ApplyFavoritesCollapseVisuals();
 
         favPanel.Children.Clear();
-        if (app.Sidebar) return;
+        if (app.Sidebar || app.Document.Stage.CenterFavoritesCollapsed) return;
         var live = FavoritesService.ResolveLive(app.Document, app.Active.Keys.ToHashSet());
         favScroll.VerticalScrollBarVisibility =
             live.Count > metrics.FavColumns * metrics.FavVisibleRows || metrics.FavoritesNeedScroll
@@ -593,6 +615,11 @@ internal sealed class CenterStageWindow : Window
     private ContextMenu BuildCardMenu()
     {
         var menu = new ContextMenu();
+        bool collapsed = app.Document.Stage.CenterFavoritesCollapsed;
+        var toggleCollapse = new MenuItem { Header = I18n.T(collapsed ? "stage.expand_favorites" : "stage.collapse_favorites") };
+        toggleCollapse.Click += (_, _) => app.SetCenterFavoritesCollapsed(!collapsed);
+        menu.Items.Add(toggleCollapse);
+
         var manage = new MenuItem { Header = I18n.T("tray.manage_favorites") };
         manage.Click += (_, _) => app.ManageFavoritesInteractive();
         menu.Items.Add(manage);

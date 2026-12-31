@@ -213,6 +213,53 @@ internal static class Preview19Checks
             catch (ArgumentException) { rejectedHttp = true; }
             check(rejectedHttp, "translation API rejects insecure remote HTTP Base URL");
 
+            // API key normalization & validation (strips BOM/zero-width/Bearer prefix, rejects non-ASCII/spaces/controls)
+            check(TranslationProviderCatalog.NormalizeAndValidateApiKey("\uFEFF  Bearer  sk-abc\u200B123  ", allowEmpty: false) == "sk-abc123" &&
+                  TranslationProviderCatalog.NormalizeAndValidateApiKey("BearerToken123", allowEmpty: false) == "BearerToken123" &&
+                  TranslationProviderCatalog.NormalizeAndValidateApiKey(" \u200B\uFEFF ", allowEmpty: true) == "",
+                "API key normalization strips invisible format chars and optional Bearer prefix without altering valid tokens");
+
+            bool RejectsWithInvalidKey(string raw)
+            {
+                try
+                {
+                    TranslationProviderCatalog.NormalizeAndValidateApiKey(raw, allowEmpty: false);
+                    return false;
+                }
+                catch (ArgumentException ex)
+                {
+                    return ex.Message == I18n.T("trans.err.invalid_key");
+                }
+            }
+
+            bool emptyRejected = false;
+            try { TranslationProviderCatalog.NormalizeAndValidateApiKey(" \u200B ", allowEmpty: false); }
+            catch (ArgumentException ex) { emptyRejected = ex.Message == I18n.T("trans.err.missing_key"); }
+
+            check(emptyRejected &&
+                  RejectsWithInvalidKey("sk-abc 多余文字") &&
+                  RejectsWithInvalidKey("密钥：sk-abc") &&
+                  RejectsWithInvalidKey("sk-••••1234") &&
+                  RejectsWithInvalidKey("sk-abc extra") &&
+                  RejectsWithInvalidKey("sk-abc\nsecond"),
+                "API key validation rejects empty, non-ASCII, masked bullet, embedded space, and newline inputs with dedicated error");
+
+            string invalidKeyDesc = "";
+            try { _ = new CloudTranslation(TranslationProviderKind.DeepSeek, "https://api.deepseek.com", "deepseek-flash", "sk-abc 多余文字", "zh-CN"); }
+            catch (Exception ex) { invalidKeyDesc = CloudTranslation.DescribeError(ex, false, ""); }
+            check(invalidKeyDesc == I18n.T("trans.err.invalid_key") &&
+                  !invalidKeyDesc.Contains(I18n.T("trans.err.network"), StringComparison.Ordinal),
+                "CloudTranslation reports invalid API key error directly instead of misreporting network failure");
+
+            bool upsertRejectedInvalidKey = false;
+            try { TranslationConfigStore.UpsertProfile(afterDelete, TranslationProviderKind.DeepSeek, "", "deepseek-flash", "sk-abc 多余文字", cfgPath); }
+            catch (ArgumentException ex) { upsertRejectedInvalidKey = ex.Message == I18n.T("trans.err.invalid_key"); }
+            TranslationConfigStore.UpsertProfile(afterDelete, TranslationProviderKind.DeepSeek, "", "deepseek-flash", "\uFEFFBearer sk-clean\u200B-999", cfgPath);
+            var afterNormSave = TranslationConfigStore.Load(cfgPath);
+            check(upsertRejectedInvalidKey &&
+                  TranslationConfigStore.DecryptApiKey(afterNormSave, TranslationProviderKind.DeepSeek) == "sk-clean-999",
+                "UpsertProfile rejects non-ASCII API keys and normalizes Bearer/zero-width characters before DPAPI encryption");
+
             // Test OpenAI, Gemini, and Custom OpenAI-compatible (including HTTP 400 response_format fallback & markdown fence stripping)
             int customCalls = 0;
             string lastUrl = "";

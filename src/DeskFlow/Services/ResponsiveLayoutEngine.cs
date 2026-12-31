@@ -20,7 +20,8 @@ internal sealed record StageLayoutInput(
     bool MediaActive = true,
     int FavoritesCount = 16,
     bool ShowDateRow = false,
-    bool ShowMediaPlayer = true);
+    bool ShowMediaPlayer = true,
+    bool CenterFavoritesCollapsed = false);
 
 internal sealed record LeftRailMetrics(
     DipRect Bounds,
@@ -51,7 +52,12 @@ internal sealed record CenterStageMetrics(
     double FavIconSize,
     bool FavoritesNeedScroll,
     bool EffectiveShowDateRow = false,
-    double DateFontSize = 14);
+    double DateFontSize = 14,
+    bool FavoritesCollapsed = false);
+
+internal sealed record MediaStageMetrics(
+    DipRect Bounds,
+    bool Visible);
 
 internal sealed record RightStageMetrics(
     DipRect Bounds,
@@ -76,7 +82,8 @@ internal sealed record StageLayoutPlan(
     double RegionGap,
     LeftRailMetrics Left,
     CenterStageMetrics Center,
-    RightStageMetrics Right);
+    RightStageMetrics Right,
+    MediaStageMetrics Media);
 
 /// <summary>
 /// Pure deterministic layout engine for the 3-region desktop stage.
@@ -136,9 +143,9 @@ internal static class ResponsiveLayoutEngine
 
         var left = leftPreliminary;
 
-        // 3. Compute Right Stage (Media Player + Collapsible Categories with non-jumping accordion expand)
+        // 3. Compute Media & Right Stage (independent Media Player + Collapsible Categories with non-jumping accordion expand)
         double rightX = Math.Floor(workW - mx - rightW);
-        var right = ComputeRightStage(
+        var (right, media) = ComputeRightStage(
             rightX, rightW, my, workH, usableH,
             catCount, expandedIdx, Math.Max(0, input.ExpandedContentDesiredHeight),
             input.MediaActive, input.ShowMediaPlayer);
@@ -147,9 +154,9 @@ internal static class ResponsiveLayoutEngine
         double bandLeft = left.Bounds.Right + gap;
         double bandRight = right.Bounds.Left - gap;
         var center = ComputeCenterStage(bandLeft, bandRight, centerW, my, usableH, workH,
-            Math.Max(0, input.FavoritesCount), input.ShowDateRow);
+            Math.Max(0, input.FavoritesCount), input.ShowDateRow, input.CenterFavoritesCollapsed);
 
-        return new StageLayoutPlan(workW, workH, mx, my, gap, left, center, right);
+        return new StageLayoutPlan(workW, workH, mx, my, gap, left, center, right, media);
     }
 
     private static LeftRailMetrics ComputeLeftRail(int slotCount, double mx, double my, double usableH, double maxAllowedW)
@@ -233,7 +240,7 @@ internal static class ResponsiveLayoutEngine
 
     private static CenterStageMetrics ComputeCenterStage(
         double bandLeft, double bandRight, double centerW, double my, double usableH, double workH,
-        int favoritesCount, bool showDateRow)
+        int favoritesCount, bool showDateRow, bool favoritesCollapsed = false)
     {
         // Clock: 88-108 DIP on standard/large screens (Segoe UI Variable), scaled gracefully on short screens
         // Weather icon: 20-24 DIP, text: 15-17 DIP
@@ -327,12 +334,14 @@ internal static class ResponsiveLayoutEngine
         var clockLocal = new DipRect(0, 0, centerW, clockH + dateH);
         var weatherLocal = new DipRect(0, clockH + dateH + clockWeatherGap, centerW, weatherH);
         double favLocalY = clockH + dateH + clockWeatherGap + weatherH + weatherFavGap;
-        var favLocal = new DipRect(0, favLocalY, centerW, Math.Max(60, totalH - favLocalY));
+        double effectiveFavH = favoritesCollapsed ? 42 : Math.Max(60, totalH - favLocalY);
+        double effectiveTotalH = favoritesCollapsed ? Math.Min(usableH, favLocalY + effectiveFavH) : totalH;
+        var favLocal = new DipRect(0, favLocalY, centerW, effectiveFavH);
 
-        bool favScroll = favoritesCount > favCols * favVisibleRows;
+        bool favScroll = !favoritesCollapsed && favoritesCount > favCols * favVisibleRows;
 
         return new CenterStageMetrics(
-            new DipRect(centerX, centerY, centerW, totalH),
+            new DipRect(centerX, centerY, centerW, effectiveTotalH),
             clockFont,
             weatherIcon,
             weatherFont,
@@ -348,7 +357,8 @@ internal static class ResponsiveLayoutEngine
             favIcon,
             favScroll,
             effectiveShowDate,
-            dateFont);
+            dateFont,
+            favoritesCollapsed);
     }
 
     private static int EstimateFavVisibleRows(double favH, double usableH)
@@ -358,7 +368,7 @@ internal static class ResponsiveLayoutEngine
         return bodyH >= 310 ? 4 : bodyH >= 225 ? 3 : bodyH >= 145 ? 2 : 1;
     }
 
-    private static RightStageMetrics ComputeRightStage(
+    private static (RightStageMetrics Right, MediaStageMetrics Media) ComputeRightStage(
         double rightX, double rightW, double my, double workH, double usableH,
         int catCount, int? expandedIdx, double desiredExpandedBodyH, bool mediaActive, bool showMediaPlayer = true)
     {
@@ -367,7 +377,8 @@ internal static class ResponsiveLayoutEngine
             : mediaActive
                 ? Math.Round(SafeClamp(usableH * 0.175, 148, 174))
                 : Math.Round(SafeClamp(usableH * 0.06, 48, 58));
-        double mediaGap = !showMediaPlayer ? 0 : (usableH >= 720 ? 20 : 12);
+        bool mediaVisible = showMediaPlayer && mediaH > 0;
+        double mediaGap = !mediaVisible ? 0 : (usableH >= 720 ? 20 : 12);
 
         int catCols = rightW >= 290 ? 2 : 1;
         int catRows = catCount == 0 ? 0 : (int)Math.Ceiling(catCount / (double)catCols);
@@ -442,16 +453,23 @@ internal static class ResponsiveLayoutEngine
             }
         }
 
-        double totalRightH = Math.Min(usableH, mediaH + (catCount > 0 ? mediaGap + finalCatH : 0));
+        double totalStackH = Math.Min(usableH, mediaH + (catCount > 0 ? mediaGap + finalCatH : 0));
         // Final defensive clamp inside [my, workH - my]
-        rightY = SafeClamp(rightY, my, Math.Max(my, workH - my - totalRightH));
+        rightY = SafeClamp(rightY, my, Math.Max(my, workH - my - totalStackH));
 
+        double catOffset = mediaVisible ? mediaH + mediaGap : 0;
+        double catY = rightY + catOffset;
+        double catH = Math.Max(0, totalStackH - catOffset);
+
+        var mediaMetrics = new MediaStageMetrics(
+            new DipRect(rightX, rightY, rightW, mediaH),
+            mediaVisible);
         var mediaLocal = new DipRect(0, 0, rightW, mediaH);
-        var catLocal = new DipRect(0, mediaH + mediaGap, rightW, Math.Max(0, totalRightH - mediaH - mediaGap));
+        var catLocal = new DipRect(0, 0, rightW, catH);
 
-        return new RightStageMetrics(
-            new DipRect(rightX, rightY, rightW, totalRightH),
-            collapsedAnchorY,
+        var rightMetrics = new RightStageMetrics(
+            new DipRect(rightX, catY, rightW, catH),
+            collapsedAnchorY + catOffset,
             mediaLocal,
             mediaGap,
             catLocal,
@@ -463,6 +481,8 @@ internal static class ResponsiveLayoutEngine
             expandedBodyH,
             categoriesNeedScroll,
             playerShiftedUp);
+
+        return (rightMetrics, mediaMetrics);
     }
 
     /// <summary>

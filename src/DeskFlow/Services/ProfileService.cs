@@ -25,6 +25,9 @@ internal static class ProfileService
         {
             profile.CenterPosition = doc.Stage.CenterPosition;
             profile.RightPosition = doc.Stage.RightPosition;
+            profile.MediaPosition = doc.Stage.MediaPosition;
+            profile.SidebarIconsCollapsed = doc.Stage.SidebarIconsCollapsed;
+            profile.CenterFavoritesCollapsed = doc.Stage.CenterFavoritesCollapsed;
         }
     }
 
@@ -113,6 +116,9 @@ internal static class ProfileService
         {
             doc.Stage.CenterPosition = profile.CenterPosition;
             doc.Stage.RightPosition = profile.RightPosition;
+            doc.Stage.MediaPosition = profile.MediaPosition;
+            doc.Stage.SidebarIconsCollapsed = profile.SidebarIconsCollapsed;
+            doc.Stage.CenterFavoritesCollapsed = profile.CenterFavoritesCollapsed;
             doc.ActiveProfileId = profile.Id;
             return true;
         }

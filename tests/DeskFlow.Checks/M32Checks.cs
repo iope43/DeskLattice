@@ -190,10 +190,12 @@ internal static class M32Checks
         Check(Math.Abs((hostCollapsed.Center.Bounds.Top - hostCollapsed.OuterMarginY) -
                        ((hostCollapsed.WorkH - hostCollapsed.OuterMarginY) - hostCollapsed.Center.Bounds.Bottom)) <= 2,
             "m3-4 host center group vertically centered");
-        Check(hostCollapsed.Right.Bounds.Y is >= 90 and <= 180,
-            $"m3-4 host right stage positioned higher in upper-right ({hostCollapsed.Right.Bounds.Y:0} DIP)");
-        Check(!hostExpanded.Right.PlayerShiftedUp && Math.Abs(hostExpanded.Right.Bounds.Y - hostCollapsed.Right.Bounds.Y) < 0.01,
-            "m3-4 host right category expand (even 320 DIP tall) keeps media player 100% stationary");
+        Check(hostCollapsed.Media.Bounds.Y is >= 90 and <= 180,
+            $"m3-4 host media stage positioned higher in upper-right ({hostCollapsed.Media.Bounds.Y:0} DIP)");
+        Check(!hostExpanded.Right.PlayerShiftedUp &&
+              Math.Abs(hostExpanded.Media.Bounds.Y - hostCollapsed.Media.Bounds.Y) < 0.01 &&
+              Math.Abs(hostExpanded.Right.Bounds.Y - hostCollapsed.Right.Bounds.Y) < 0.01,
+            "m3-4 host right category expand (even 320 DIP tall) keeps media player and categories 100% stationary");
     }
 
     private static void AssertInside(DipRect r, double w, double h, string tag)

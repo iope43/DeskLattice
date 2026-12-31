@@ -37,6 +37,7 @@ public partial class App : Application, IDesktopOverlaySurface
     private ShortcutRailWindow? railWindow;
     private CenterStageWindow? centerWindow;
     private RightStageWindow? rightWindow;
+    private MediaStageWindow? mediaWindow;
     private StageLayoutPlan? lastStagePlan;
     private bool lastMediaActive;
     private DesktopSessionCoordinator? coordinator;
@@ -145,6 +146,7 @@ public partial class App : Application, IDesktopOverlaySurface
             railWindow = new ShortcutRailWindow(this, Fallback);
             centerWindow = new CenterStageWindow(this, Fallback);
             rightWindow = new RightStageWindow(this, Fallback);
+            mediaWindow = new MediaStageWindow(this, Fallback);
             startupMetrics.Mark("windows");
 
             SystemEvents.DisplaySettingsChanged += ScreensChanged;
@@ -218,7 +220,7 @@ public partial class App : Application, IDesktopOverlaySurface
             startupMetrics?.Mark("bgMedia"), TaskScheduler.Default);
 
         systemAudio = new SystemAudioService();
-        systemAudio.VolumeChanged += snap => OnUi(() => rightWindow?.UpdateAudio(snap));
+        systemAudio.VolumeChanged += snap => OnUi(() => mediaWindow?.UpdateAudio(snap));
         _ = systemAudio.StartAsync().ContinueWith(_ =>
             startupMetrics?.Mark("bgAudio"), TaskScheduler.Default);
     }
@@ -441,6 +443,7 @@ public partial class App : Application, IDesktopOverlaySurface
             LayoutAndRenderStage(rerenderContent: true);
             centerWindow?.ApplyLanguage();
             rightWindow?.ApplyLanguage();
+            mediaWindow?.ApplyLanguage();
             railWindow?.ApplyLanguage();
         }
         tray?.RebuildForLanguage();
@@ -450,14 +453,14 @@ public partial class App : Application, IDesktopOverlaySurface
     {
         var dlg = new TranslationConfigWindow();
         if (dlg.ShowDialog() == true && dlg.Changed)
-            rightWindow?.ReloadTranslationConfig(retrigger: dlg.ActivatedNow);
+            mediaWindow?.ReloadTranslationConfig(retrigger: dlg.ActivatedNow);
     }
 
     internal void OpenLyricsSourcesSettings()
     {
         var dlg = new LyricsManagerWindow(media?.Current ?? MediaSnapshot.Empty, "");
         if (dlg.ShowDialog() == true && (dlg.SettingsChanged || dlg.SelectedManualMatch is not null))
-            rightWindow?.ReloadTranslationConfig(retrigger: true);
+            mediaWindow?.ReloadTranslationConfig(retrigger: true);
     }
 
     internal void OpenTranslationCacheSettings()
@@ -465,7 +468,7 @@ public partial class App : Application, IDesktopOverlaySurface
         var dlg = new TranslationCacheWindow();
         dlg.ShowDialog();
         if (dlg.Changed)
-            rightWindow?.ReloadTranslationConfig(retrigger: true);
+            mediaWindow?.ReloadTranslationConfig(retrigger: true);
     }
 
     private long lastLayerWarning = -60000;
@@ -482,6 +485,7 @@ public partial class App : Application, IDesktopOverlaySurface
             railWindow?.RefreshZOrder();
             centerWindow?.RefreshZOrder();
             rightWindow?.RefreshZOrder();
+            mediaWindow?.RefreshZOrder();
         }
         else
         {
@@ -504,6 +508,7 @@ public partial class App : Application, IDesktopOverlaySurface
         railWindow?.ApplyHostMode();
         centerWindow?.ApplySettings();
         rightWindow?.ApplySettings();
+        mediaWindow?.ApplySettings();
         tray?.Refresh();
         QueueSave();
     }
@@ -516,6 +521,7 @@ public partial class App : Application, IDesktopOverlaySurface
         var s = layout.Stage;
         (s.CenterPosition, s.OtherClock) = (s.OtherClock, s.CenterPosition);
         (s.RightPosition, s.OtherPanel) = (s.OtherPanel, s.RightPosition);
+        (s.MediaPosition, s.OtherMedia) = (s.OtherMedia, s.MediaPosition);
         s.Sidebar = sidebar;
     }
 
@@ -566,13 +572,13 @@ public partial class App : Application, IDesktopOverlaySurface
 
     private void OnMediaSnapshotChanged(MediaSnapshot snap)
     {
-        if (!running || rightWindow is null) return;
-        rightWindow.UpdateMedia(snap);
+        if (!running || mediaWindow is null) return;
+        mediaWindow.UpdateMedia(snap);
         bool nowActive = snap.HasSession;
         if (nowActive != lastMediaActive)
         {
             lastMediaActive = nowActive;
-            // The player and expanded drawer share the available height.
+            // Re-layout media card height (compact idle vs active) and default unmoved stack positions.
             RefreshRightStage();
         }
     }
@@ -603,9 +609,11 @@ public partial class App : Application, IDesktopOverlaySurface
                 MediaActive: mediaActive,
                 FavoritesCount: liveFavs.Count,
                 ShowDateRow: showDateRow,
-                ShowMediaPlayer: layout.Stage.ShowMediaPlayer));
+                ShowMediaPlayer: layout.Stage.ShowMediaPlayer,
+                CenterFavoritesCollapsed: layout.Stage.CenterFavoritesCollapsed));
 
-        if (Sidebar) return RightStageWindow.SidebarLayout(preliminary);
+        if (Sidebar)
+            return RightStageWindow.SidebarLayout(preliminary, rightWindow?.IsSidebarEffectivelyCollapsed ?? layout.Stage.SidebarIconsCollapsed);
         double desiredBodyH = expandedIdx is not null && rightWindow is not null
             ? rightWindow.EstimateExpandedBodyHeight(layout.Stage.ExpandedCategoryId, preliminary.Right.Bounds.Width)
             : 0;
@@ -621,26 +629,28 @@ public partial class App : Application, IDesktopOverlaySurface
                 MediaActive: mediaActive,
                 FavoritesCount: liveFavs.Count,
                 ShowDateRow: showDateRow,
-                ShowMediaPlayer: layout.Stage.ShowMediaPlayer));
+                ShowMediaPlayer: layout.Stage.ShowMediaPlayer,
+                CenterFavoritesCollapsed: layout.Stage.CenterFavoritesCollapsed));
     }
 
     internal void LayoutAndRenderStage(bool rerenderContent)
     {
-        if (!running || railWindow is null || centerWindow is null || rightWindow is null) return;
+        if (!running || railWindow is null || centerWindow is null || rightWindow is null || mediaWindow is null) return;
         var plan = PositionStage(ComputeCurrentStagePlan(out var display), layout.Stage);
         lastStagePlan = plan;
 
         railWindow.Place(plan.Left, display);
         centerWindow.Place(plan.Center, display);
         rightWindow.Place(plan.Right, display);
+        mediaWindow.Place(plan.Media, display);
 
         if (rerenderContent)
         {
             railWindow.Render(plan.Left, Images, SystemIcons);
             centerWindow.RenderFavorites(plan.Center, Images);
             centerWindow.UpdateWeather(weather?.Current);
-            rightWindow.UpdateMedia(media?.Current ?? MediaSnapshot.Empty);
-            rightWindow.UpdateAudio(systemAudio?.Current ?? AudioVolumeSnapshot.Unavailable);
+            mediaWindow.UpdateMedia(media?.Current ?? MediaSnapshot.Empty);
+            mediaWindow.UpdateAudio(systemAudio?.Current ?? AudioVolumeSnapshot.Unavailable);
             rightWindow.RenderCategories(plan.Right, Images);
         }
     }
@@ -675,12 +685,28 @@ public partial class App : Application, IDesktopOverlaySurface
                 rightWindow.ApplySettings();
                 rightWindow.RefreshZOrder();
             }
+            if (mediaWindow is not null && !mediaWindow.IsClosed)
+            {
+                bool showMedia = lastStagePlan?.Media.Visible == true;
+                if (showMedia)
+                {
+                    if (!mediaWindow.IsVisible) mediaWindow.Show();
+                    if (lastStagePlan is not null) mediaWindow.Place(lastStagePlan.Media);
+                    mediaWindow.ApplySettings();
+                    mediaWindow.RefreshZOrder();
+                }
+                else if (mediaWindow.IsVisible)
+                {
+                    mediaWindow.Hide();
+                }
+            }
         }
         else
         {
             if (railWindow?.IsVisible == true) railWindow.Hide();
             if (centerWindow?.IsVisible == true) centerWindow.Hide();
             if (rightWindow?.IsVisible == true) rightWindow.Hide();
+            if (mediaWindow?.IsVisible == true) mediaWindow.Hide();
             EnsureClassicFenceWindows();
             foreach (var w in windows)
             {
@@ -730,9 +756,9 @@ public partial class App : Application, IDesktopOverlaySurface
         if (Options.WorkspaceMode == WorkspaceMode.ThreeColumnStage)
         {
             if (layout.Stage.LockPositions) return;
-            if (layout.Stage.CenterPosition is not null || layout.Stage.RightPosition is not null)
-                PushLayoutUndoSnapshot(layout.Stage.CenterPosition, layout.Stage.RightPosition);
-            layout.Stage.CenterPosition = layout.Stage.RightPosition = null;
+            if (layout.Stage.CenterPosition is not null || layout.Stage.RightPosition is not null || layout.Stage.MediaPosition is not null)
+                PushLayoutUndoSnapshot(layout.Stage.CenterPosition, layout.Stage.RightPosition, layout.Stage.MediaPosition);
+            layout.Stage.CenterPosition = layout.Stage.RightPosition = layout.Stage.MediaPosition = null;
             LayoutAndRenderStage(false);
             RefreshWallpaperTheme(forceRequerySource: false);
             QueueSave();
@@ -744,11 +770,12 @@ public partial class App : Application, IDesktopOverlaySurface
 
     internal void ApplyProfile(string profileId)
     {
-        var before = (layout.Stage.CenterPosition, layout.Stage.RightPosition);
+        var before = (layout.Stage.CenterPosition, layout.Stage.RightPosition, layout.Stage.MediaPosition);
         if (!ProfileService.Apply(layout, profileId)) return;
+        rightWindow?.SyncSidebarCollapseState();
         RefreshWallpaperTheme(forceRequerySource: false);
-        if (before != (layout.Stage.CenterPosition, layout.Stage.RightPosition))
-            PushLayoutUndoSnapshot(before.CenterPosition, before.RightPosition);
+        if (before != (layout.Stage.CenterPosition, layout.Stage.RightPosition, layout.Stage.MediaPosition))
+            PushLayoutUndoSnapshot(before.CenterPosition, before.RightPosition, before.MediaPosition);
         foreach (var w in windows) { w.Place(); w.ApplySettings(); }
         if (overlayShown) ShowActiveModeOverlay();
         else Apply();
@@ -794,7 +821,8 @@ public partial class App : Application, IDesktopOverlaySurface
         }
         if (railWindow is null || railWindow.IsClosed ||
             centerWindow is null || centerWindow.IsClosed ||
-            rightWindow is null || rightWindow.IsClosed) return false;
+            rightWindow is null || rightWindow.IsClosed ||
+            mediaWindow is null || mediaWindow.IsClosed) return false;
 
         if (!scanned)
         {
@@ -806,7 +834,7 @@ public partial class App : Application, IDesktopOverlaySurface
         bool classicReady = Options.WorkspaceMode != WorkspaceMode.ClassicFences ||
             (windows.Count == layout.Fences.Count && windows.All(w => !w.IsClosed));
         return layout.Fences.Count > 0 && classicReady &&
-               !railWindow.IsClosed && !centerWindow.IsClosed && !rightWindow.IsClosed;
+               !railWindow.IsClosed && !centerWindow.IsClosed && !rightWindow.IsClosed && !mediaWindow.IsClosed;
     }
 
     void IDesktopOverlaySurface.ShowOverlay() => OnUi(() =>
@@ -823,6 +851,7 @@ public partial class App : Application, IDesktopOverlaySurface
         if (railWindow?.IsVisible == true) railWindow.Hide();
         if (centerWindow?.IsVisible == true) centerWindow.Hide();
         if (rightWindow?.IsVisible == true) rightWindow.Hide();
+        if (mediaWindow?.IsVisible == true) mediaWindow.Hide();
         foreach (var w in windows)
             if (w.IsVisible) w.Hide();
     });
@@ -889,6 +918,7 @@ public partial class App : Application, IDesktopOverlaySurface
             railWindow?.Stop();
             centerWindow?.Stop();
             rightWindow?.Stop();
+            mediaWindow?.Stop();
             foreach (var w in windows) w.Stop();
             extractor.Dispose();
             tray?.Dispose();

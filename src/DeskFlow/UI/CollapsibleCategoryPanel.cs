@@ -20,6 +20,7 @@ internal sealed class CollapsibleCategoryPanel : Grid
     private const string DragStageBundleFormat = "DeskFlow.StageBundleId";
 
     private readonly App? app;
+    private readonly Window? hostWindow;
     private readonly StackPanel rowsStack = new() { Background = null };
     private readonly ScrollViewer outerScroll;
 
@@ -38,9 +39,10 @@ internal sealed class CollapsibleCategoryPanel : Grid
 
     internal event Action<string?>? ExpandedCategoryChanged;
 
-    internal CollapsibleCategoryPanel(App? app)
+    internal CollapsibleCategoryPanel(App? app, Window? hostWindow = null)
     {
         this.app = app;
+        this.hostWindow = hostWindow;
         Background = null; // Strict P0-4: gaps between category pills stay click-through
 
         outerScroll = new ScrollViewer
@@ -263,8 +265,11 @@ internal sealed class CollapsibleCategoryPanel : Grid
 
         pill.MouseEnter += (_, _) => pill.Background = hoverBg;
         pill.MouseLeave += (_, _) => pill.Background = idleBg;
+        if (app is not null && hostWindow is not null)
+            app.EnableStageDrag(pill, hostWindow, StageRegion.Right, preserveCursor: true);
         pill.MouseLeftButtonUp += (_, e) =>
         {
+            if (e.Handled) return;
             e.Handled = true;
             string? next = isExpanded ? null : fence.Id;
             ExpandedCategoryChanged?.Invoke(next);
@@ -898,8 +903,24 @@ internal sealed class CollapsibleCategoryPanel : Grid
         }
 
         menu.Items.Add(new Separator());
+        bool locked = app!.Document.Stage.LockPositions;
+        var resetRight = new MenuItem
+        {
+            Header = I18n.T("menu.reset_right_pos"),
+            IsEnabled = !locked && app.Document.Stage.RightPosition is not null
+        };
+        resetRight.Click += (_, _) => app.ResetRightPosition();
+        menu.Items.Add(resetRight);
+        if (app.CanUndoLayout)
+        {
+            var undo = new MenuItem { Header = I18n.T("media.undo_pos"), InputGestureText = "Ctrl+Z" };
+            undo.Click += (_, _) => app.UndoLastLayoutOperation();
+            menu.Items.Add(undo);
+        }
+
+        menu.Items.Add(new Separator());
         var settings = new MenuItem { Header = I18n.T("tray.settings") };
-        settings.Click += (_, _) => app!.OpenSettings();
+        settings.Click += (_, _) => app.OpenSettings();
         menu.Items.Add(settings);
         return menu;
     }

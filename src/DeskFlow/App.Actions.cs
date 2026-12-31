@@ -382,7 +382,52 @@ public partial class App
         if (layout.Stage.ShowMediaPlayer == show) return;
         layout.Stage.ShowMediaPlayer = show;
         LayoutAndRenderStage(rerenderContent: true);
+        if (overlayShown && Options.WorkspaceMode == WorkspaceMode.ThreeColumnStage && mediaWindow is not null && !mediaWindow.IsClosed)
+        {
+            if (show)
+            {
+                if (!mediaWindow.IsVisible) mediaWindow.Show();
+                if (lastStagePlan is not null) mediaWindow.Place(lastStagePlan.Media);
+                mediaWindow.ApplySettings();
+                mediaWindow.RefreshZOrder();
+            }
+            else if (mediaWindow.IsVisible)
+            {
+                mediaWindow.Hide();
+            }
+        }
         tray?.Refresh();
+        QueueSave();
+    }
+
+    internal void SetSidebarIconsCollapsed(bool collapsed)
+    {
+        if (layout.Stage.SidebarIconsCollapsed == collapsed) return;
+        layout.Stage.SidebarIconsCollapsed = collapsed;
+        rightWindow?.SyncSidebarCollapseState();
+        RefreshSidebarGeometry();
+        QueueSave();
+    }
+
+    internal void RefreshSidebarGeometry()
+    {
+        if (!running || rightWindow is null) return;
+        var plan = PositionStage(ComputeCurrentStagePlan(out var display), layout.Stage);
+        lastStagePlan = plan;
+        rightWindow.Place(plan.Right, display);
+    }
+
+    internal void SetCenterFavoritesCollapsed(bool collapsed)
+    {
+        if (layout.Stage.CenterFavoritesCollapsed == collapsed) return;
+        layout.Stage.CenterFavoritesCollapsed = collapsed;
+        if (running && centerWindow is not null)
+        {
+            var plan = PositionStage(ComputeCurrentStagePlan(out var display), layout.Stage);
+            lastStagePlan = plan;
+            centerWindow.Place(plan.Center, display);
+            centerWindow.RenderFavorites(plan.Center, Images);
+        }
         QueueSave();
     }
 
@@ -399,6 +444,8 @@ public partial class App
         if (!running || rightWindow is null) return;
         var plan = PositionStage(ComputeCurrentStagePlan(out var display), layout.Stage);
         lastStagePlan = plan;
+        if (mediaWindow is not null && !mediaWindow.IsClosed)
+            mediaWindow.Place(plan.Media, display);
         rightWindow.Place(plan.Right, display);
         rightWindow.RenderCategories(plan.Right, Images);
     }
