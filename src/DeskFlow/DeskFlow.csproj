@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Version>0.2.0-preview.22</Version>
+    <Version>0.2.0-preview.23</Version>
     <AssemblyName>DeskLattice</AssemblyName>
     <RootNamespace>DeskFlow</RootNamespace>
     <Product>DeskLattice</Product>

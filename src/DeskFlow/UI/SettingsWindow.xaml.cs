@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -17,6 +18,7 @@ public partial class SettingsWindow : Window
     private AppearanceDraft currentDraft;
 
     private readonly List<Border> navButtons = [];
+    private readonly List<Border> navIndicators = [];
     private readonly UIElement[] pages = new UIElement[6];
     private int currentPageIndex;
     private bool isHydrating;
@@ -191,14 +193,28 @@ public partial class SettingsWindow : Window
     {
         NavRail.Children.Clear();
         navButtons.Clear();
+        navIndicators.Clear();
         for (int i = 0; i < NavItems.Length; i++)
         {
             int idx = i;
             var (key, iconPath) = NavItems[i];
             string title = I18n.T(key);
+            var indicator = new Border
+            {
+                Width = 3,
+                Height = 16,
+                CornerRadius = new CornerRadius(1.5),
+                Background = SurfaceKit.HighlightBlue,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0),
+                Visibility = Visibility.Hidden
+            };
+            DockPanel.SetDock(indicator, Dock.Left);
+
             var row = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(indicator);
             var icon = SurfaceKit.VectorIcon(iconPath, 15, SurfaceKit.Ink, 1.65);
-            icon.Margin = new Thickness(0, 0, 10, 0);
+            icon.Margin = new Thickness(0, 0, 9, 0);
             DockPanel.SetDock(icon, Dock.Left);
             row.Children.Add(icon);
             row.Children.Add(new TextBlock
@@ -215,7 +231,7 @@ public partial class SettingsWindow : Window
                 Child = row,
                 Height = 36,
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 0, 10, 0),
+                Padding = new Thickness(4, 0, 10, 0),
                 Margin = new Thickness(0, 2, 0, 2),
                 Background = Brushes.Transparent,
                 Cursor = Cursors.Hand,
@@ -225,6 +241,7 @@ public partial class SettingsWindow : Window
             pill.MouseLeave += (_, _) => { if (currentPageIndex != idx) pill.Background = Brushes.Transparent; };
             pill.MouseLeftButtonUp += (_, e) => { e.Handled = true; SelectPage(idx); };
             navButtons.Add(pill);
+            navIndicators.Add(indicator);
             NavRail.Children.Add(pill);
         }
     }
@@ -235,8 +252,8 @@ public partial class SettingsWindow : Window
         {
             bool active = i == currentPageIndex;
             navButtons[i].Background = active ? SurfaceKit.Over : Brushes.Transparent;
-            navButtons[i].BorderBrush = active ? SurfaceKit.Edge : Brushes.Transparent;
-            navButtons[i].BorderThickness = new Thickness(active ? 1 : 0);
+            navIndicators[i].Background = SurfaceKit.HighlightBlue;
+            navIndicators[i].Visibility = active ? Visibility.Visible : Visibility.Hidden;
         }
     }
 
@@ -523,8 +540,10 @@ public partial class SettingsWindow : Window
 
         var hexBox = SurfaceKit.Input();
         hexBox.Width = 84;
+        hexBox.MinHeight = 28;
+        hexBox.Height = 28;
         hexBox.FontSize = 12;
-        hexBox.Padding = new Thickness(7, 4, 7, 4);
+        hexBox.Padding = new Thickness(7, 3, 7, 3);
         hexBox.MaxLength = 9;
         hexBox.LostFocus += (_, _) =>
         {
@@ -632,19 +651,19 @@ public partial class SettingsWindow : Window
         var card = SectionCard();
         var s = new StackPanel();
 
-        railCountText = new TextBlock { FontSize = 12, Foreground = SurfaceKit.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-        s.Children.Add(BuildActionRow(I18n.T("settings.left_rail"), railCountText, I18n.T("app.manage"), () => { app.ManageLeftRailInteractive(); Refresh(app.Options); }));
+        railCountText = new TextBlock { FontSize = 12, Foreground = SurfaceKit.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        s.Children.Add(BuildActionRow(I18n.T("settings.left_rail"), railCountText, () => { app.ManageLeftRailInteractive(); Refresh(app.Options); }));
         s.Children.Add(MakeHairline());
 
         columnsOnly.AddRange([s.Children[0], s.Children[1]]);
-        favCountText = new TextBlock { FontSize = 12, Foreground = SurfaceKit.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-        s.Children.Add(BuildActionRow(I18n.T("settings.favorites"), favCountText, I18n.T("app.manage"), () => { app.ManageFavoritesInteractive(); Refresh(app.Options); }));
+        favCountText = new TextBlock { FontSize = 12, Foreground = SurfaceKit.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        s.Children.Add(BuildActionRow(I18n.T("settings.favorites"), favCountText, () => { app.ManageFavoritesInteractive(); Refresh(app.Options); }));
         s.Children.Add(MakeHairline());
 
         stageOnly.AddRange([s.Children[2], s.Children[3]]);
-        s.Children.Add(BuildActionRow(I18n.T("settings.category_preview"), null, I18n.T("app.preview"), () => { app.PreviewCategories(); Refresh(app.Options); RebuildCategoryList(); }));
+        s.Children.Add(BuildActionRow(I18n.T("settings.category_preview"), null, () => { app.PreviewCategories(); Refresh(app.Options); RebuildCategoryList(); }));
         s.Children.Add(MakeHairline());
-        s.Children.Add(BuildActionRow(I18n.T("settings.new_category"), null, I18n.T("app.create"), () => { app.AddFence(); RebuildCategoryList(); }));
+        s.Children.Add(BuildActionRow(I18n.T("settings.new_category"), null, () => { app.AddFence(); RebuildCategoryList(); }));
         card.Child = s;
         stack.Children.Add(card);
 
@@ -666,7 +685,7 @@ public partial class SettingsWindow : Window
             first = false;
             var f = fence;
             string displayTitle = I18n.CategoryTitle(f);
-            var row = new DockPanel { Height = 36 };
+            var dock = new DockPanel();
             var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var rename = ActionButton(I18n.T("app.rename"), () =>
             {
@@ -677,17 +696,19 @@ public partial class SettingsWindow : Window
                     RebuildCategoryList();
                 }
             });
-            rename.Padding = new Thickness(10, 4, 10, 4);
+            rename.MinHeight = 26;
+            rename.Padding = new Thickness(10, 3, 10, 3);
             btns.Children.Add(rename);
             if (app.Document.Fences.Count > 1)
             {
-                var del = ActionButton(I18n.T("app.delete"), () => { app.RemoveFenceByRecord(f); RebuildCategoryList(); });
-                del.Padding = new Thickness(10, 4, 10, 4);
+                var del = ActionButton(I18n.T("app.delete"), () => { app.RemoveFenceByRecord(f); RebuildCategoryList(); }, danger: true);
+                del.MinHeight = 26;
+                del.Padding = new Thickness(10, 3, 10, 3);
                 btns.Children.Add(del);
             }
             DockPanel.SetDock(btns, Dock.Right);
-            row.Children.Add(btns);
-            row.Children.Add(new TextBlock
+            dock.Children.Add(btns);
+            dock.Children.Add(new TextBlock
             {
                 Text = displayTitle,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -695,7 +716,18 @@ public partial class SettingsWindow : Window
                 Margin = new Thickness(0, 0, 8, 0),
                 ToolTip = displayTitle
             });
-            categoryListPanel.Children.Add(row);
+            var rowWrap = new Border
+            {
+                Height = 38,
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 0, 6, 0),
+                Margin = new Thickness(-8, 0, -8, 0),
+                Background = Brushes.Transparent,
+                Child = dock
+            };
+            rowWrap.MouseEnter += (_, _) => rowWrap.Background = SurfaceKit.Over;
+            rowWrap.MouseLeave += (_, _) => rowWrap.Background = Brushes.Transparent;
+            categoryListPanel.Children.Add(rowWrap);
         }
     }
 
@@ -712,15 +744,45 @@ public partial class SettingsWindow : Window
         showCityToggle = MakeToggle(I18n.T("settings.show_city"), v => app.SetWeatherDisplayOptions(showCity: v));
         autoLocateToggle = MakeToggle(I18n.T("settings.auto_locate"), v => app.SetWeatherAutoLocate(v));
 
-        weatherStatusText = new TextBlock { FontSize = 12, Foreground = SurfaceKit.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MaxWidth = 110, TextTrimming = TextTrimming.CharacterEllipsis };
-        var weatherBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        weatherBtns.Children.Add(weatherStatusText);
-        weatherBtns.Children.Add(ActionButton(I18n.T("settings.choose_city"), () => { app.OpenWeatherCityPicker(); Refresh(app.Options); }));
-        weatherBtns.Children.Add(ActionButton(I18n.T("app.refresh"), () => _ = app.RefreshWeatherNowAsync()));
-        var cityRow = new DockPanel { Height = 40 };
-        DockPanel.SetDock(weatherBtns, Dock.Right);
-        cityRow.Children.Add(weatherBtns);
-        cityRow.Children.Add(new TextBlock { Text = I18n.T("settings.weather_city"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        weatherStatusText = new TextBlock { FontSize = 12, Foreground = SurfaceKit.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis };
+        var refreshWeatherBtn = new Button
+        {
+            Style = Application.Current?.TryFindResource("SoftButton") as Style,
+            Content = SurfaceKit.VectorIcon("M20,12 A8,8 0 1,1 17.6,6.3 M20,4 V9 H15", 13.5, SurfaceKit.Ink, 1.75),
+            Width = 28,
+            Height = 28,
+            MinHeight = 28,
+            Padding = new Thickness(0),
+            Margin = new Thickness(8, 0, 0, 0),
+            Background = SurfaceKit.Over,
+            BorderBrush = SurfaceKit.Edge,
+            BorderThickness = new Thickness(1),
+            ToolTip = I18n.T("app.refresh")
+        };
+        AutomationProperties.SetName(refreshWeatherBtn, I18n.T("app.refresh"));
+        refreshWeatherBtn.Click += (_, _) => _ = app.RefreshWeatherNowAsync();
+
+        var cityRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        cityRight.Children.Add(weatherStatusText);
+        cityRight.Children.Add(SurfaceKit.VectorIcon("M9,5 L15.5,12 L9,19", 11.5, SurfaceKit.Muted, 1.8));
+        cityRight.Children.Add(refreshWeatherBtn);
+
+        var cityDock = new DockPanel();
+        DockPanel.SetDock(cityRight, Dock.Right);
+        cityDock.Children.Add(cityRight);
+        cityDock.Children.Add(new TextBlock
+        {
+            Text = I18n.T("settings.weather_city"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+            ToolTip = I18n.T("settings.choose_city")
+        });
+        var cityRow = WrapClickableRow(cityDock, I18n.T("settings.choose_city"), () =>
+        {
+            app.OpenWeatherCityPicker();
+            Refresh(app.Options);
+        });
 
         s.Children.Add(showDateToggle);
         s.Children.Add(MakeHairline());
@@ -741,20 +803,20 @@ public partial class SettingsWindow : Window
         ms.Children.Add(showMediaToggle);
         ms.Children.Add(MakeHairline());
 
-        translationStatusText = new TextBlock { FontSize = 12, Foreground = SurfaceKit.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MaxWidth = 130, TextTrimming = TextTrimming.CharacterEllipsis };
-        ms.Children.Add(BuildActionRow(I18n.T("settings.lyrics_translation"), translationStatusText, I18n.T("settings.configure_translation"), () =>
+        translationStatusText = new TextBlock { FontSize = 12, Foreground = SurfaceKit.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MaxWidth = 150, TextTrimming = TextTrimming.CharacterEllipsis };
+        ms.Children.Add(BuildActionRow(I18n.T("settings.lyrics_translation"), translationStatusText, () =>
         {
             app.OpenTranslationSettings();
             Refresh(app.Options);
         }));
         ms.Children.Add(MakeHairline());
-        ms.Children.Add(BuildActionRow(I18n.T("lyrics.mgr.title"), null, I18n.T("app.manage"), () =>
+        ms.Children.Add(BuildActionRow(I18n.T("lyrics.mgr.title"), null, () =>
         {
             app.OpenLyricsSourcesSettings();
             Refresh(app.Options);
         }));
         ms.Children.Add(MakeHairline());
-        ms.Children.Add(BuildActionRow(I18n.T("trans.cache.title"), null, I18n.T("app.manage"), () =>
+        ms.Children.Add(BuildActionRow(I18n.T("trans.cache.title"), null, () =>
         {
             app.OpenTranslationCacheSettings();
         }));
@@ -763,13 +825,14 @@ public partial class SettingsWindow : Window
         return stack;
     }
 
-    // --- Page 4: General (including Language / 语言 selector!) ---
+    // --- Page 4: General (Language + Startup & Notifications + Hotkey) ---
     private UIElement BuildGeneralPage()
     {
         var stack = new StackPanel();
-        stack.Children.Add(SectionHeading(I18n.T("settings.language_section")));
 
-        var langCard = SectionCard();
+        var card = SectionCard();
+        var s = new StackPanel();
+
         var langOptions = new List<LanguageOption>
         {
             new(I18n.AutoCode, I18n.T("settings.language_auto"))
@@ -792,23 +855,22 @@ public partial class SettingsWindow : Window
             if (languageCombo.SelectedValue is string code)
                 app.SetUiLanguage(code);
         };
-        var langRow = new DockPanel { Height = 40 };
+        var langDock = new DockPanel();
         DockPanel.SetDock(languageCombo, Dock.Right);
-        langRow.Children.Add(languageCombo);
-        langRow.Children.Add(new TextBlock
+        langDock.Children.Add(languageCombo);
+        langDock.Children.Add(new TextBlock
         {
             Text = I18n.T("settings.language_label"),
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0)
+            Margin = new Thickness(0, 0, 8, 0),
+            ToolTip = I18n.T("settings.language_label")
         });
-        langCard.Child = langRow;
-        stack.Children.Add(langCard);
+        var langRow = WrapClickableRow(langDock, I18n.T("settings.language_label"), () =>
+        {
+            languageCombo.IsDropDownOpen = !languageCombo.IsDropDownOpen;
+        }, height: 42);
 
-        stack.Children.Add(SectionHeading(I18n.T("settings.startup_section")));
-
-        var card = SectionCard();
-        var s = new StackPanel();
         startupToggle = MakeToggle(I18n.T("settings.autostart"), target =>
         {
             if (!StartupService.SetEnabled(target))
@@ -820,6 +882,9 @@ public partial class SettingsWindow : Window
             }
         });
         inboxToggle = MakeToggle(I18n.T("settings.inbox_notify"), v => { app.Options.ShowInbox = v; app.Apply(); });
+
+        s.Children.Add(langRow);
+        s.Children.Add(MakeHairline());
         s.Children.Add(startupToggle);
         s.Children.Add(MakeHairline());
         s.Children.Add(inboxToggle);
@@ -829,7 +894,7 @@ public partial class SettingsWindow : Window
         stack.Children.Add(SectionHeading(I18n.T("settings.hotkey_section")));
         var keyCard = SectionCard();
         var keyStack = new StackPanel();
-        var chipWrap = new WrapPanel { Margin = new Thickness(-3, 0, -3, 8) };
+        var chipWrap = new WrapPanel { Margin = new Thickness(-3, 2, -3, 8) };
         hotkeyChips.Clear();
         foreach (var chord in HotkeyChoices)
         {
@@ -850,7 +915,7 @@ public partial class SettingsWindow : Window
                 e.Handled = true;
                 if (isHydrating) return;
                 if (!app.RegisterKey(captured))
-                    MessageBox.Show(this, app.KeyFailure ?? I18n.T("settings.hotkey_failed"), I18n.T("tray.search"));
+                    SurfaceKit.Alert(this, app.KeyFailure ?? I18n.T("settings.hotkey_failed"), I18n.T("tray.search"));
                 UpdateHotkeyChipSelection();
             };
             hotkeyChips[captured] = chip;
@@ -872,30 +937,42 @@ public partial class SettingsWindow : Window
         var stack = new StackPanel();
         stack.Children.Add(SectionHeading(I18n.T("settings.maintenance")));
 
-        var actionGrid = new UniformGrid { Columns = 2, Margin = new Thickness(-3, 0, -3, 14) };
-        actionGrid.Children.Add(ActionButton(I18n.T("settings.manage_profiles"), () => app.OpenProfiles()));
-        actionGrid.Children.Add(ActionButton(I18n.T("tray.audit"), () => app.Audit()));
-        actionGrid.Children.Add(ActionButton(I18n.T("settings.rescan_desktop"), () => _ = app.Rescan()));
-        actionGrid.Children.Add(ActionButton(I18n.T("settings.refresh_theme"), () => app.RefreshDisplay()));
-        stack.Children.Add(actionGrid);
+        var maintCard = SectionCard();
+        var ms = new StackPanel();
+        ms.Children.Add(BuildActionRow(I18n.T("settings.manage_profiles"), null, () => app.OpenProfiles()));
+        ms.Children.Add(MakeHairline());
+        ms.Children.Add(BuildActionRow(I18n.T("tray.audit"), null, () => app.Audit()));
+        ms.Children.Add(MakeHairline());
+        ms.Children.Add(BuildActionRow(I18n.T("settings.rescan_desktop"), null, () => _ = app.Rescan()));
+        ms.Children.Add(MakeHairline());
+        ms.Children.Add(BuildActionRow(I18n.T("settings.refresh_theme"), null, () => app.RefreshDisplay()));
+        maintCard.Child = ms;
+        stack.Children.Add(maintCard);
 
-        stack.Children.Add(SectionHeading(I18n.T("settings.startup_diag")));
+        var diagHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var refreshDiag = ActionButton(I18n.T("settings.refresh_diag"), UpdateStartupDiagnostics);
+        refreshDiag.MinHeight = 26;
+        refreshDiag.Padding = new Thickness(10, 3, 10, 3);
+        refreshDiag.Margin = new Thickness(0);
+        DockPanel.SetDock(refreshDiag, Dock.Right);
+        diagHeader.Children.Add(refreshDiag);
+        var diagHeading = SectionHeading(I18n.T("settings.startup_diag"));
+        diagHeading.Margin = new Thickness(2, 0, 8, 0);
+        diagHeading.VerticalAlignment = VerticalAlignment.Center;
+        diagHeader.Children.Add(diagHeading);
+        stack.Children.Add(diagHeader);
+
         var diagCard = SectionCard();
-        var diagStack = new StackPanel();
         startupDiagText = new TextBlock
         {
             FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
             FontSize = 11.5,
             Foreground = SurfaceKit.Muted,
             TextWrapping = TextWrapping.Wrap,
-            LineHeight = 19
+            LineHeight = 19,
+            Margin = new Thickness(0, 4, 0, 4)
         };
-        diagStack.Children.Add(startupDiagText);
-        var refreshDiag = ActionButton(I18n.T("settings.refresh_diag"), UpdateStartupDiagnostics);
-        refreshDiag.HorizontalAlignment = HorizontalAlignment.Left;
-        refreshDiag.Margin = new Thickness(0, 8, 0, 0);
-        diagStack.Children.Add(refreshDiag);
-        diagCard.Child = diagStack;
+        diagCard.Child = startupDiagText;
         stack.Children.Add(diagCard);
         return stack;
     }
@@ -1180,7 +1257,7 @@ public partial class SettingsWindow : Window
         return chip;
     }
 
-    private Button ActionButton(string label, Action onClick)
+    private Button ActionButton(string label, Action onClick, bool danger = false)
     {
         var btn = new Button
         {
@@ -1190,11 +1267,11 @@ public partial class SettingsWindow : Window
                 TextTrimming = TextTrimming.CharacterEllipsis
             },
             ToolTip = label,
-            Style = (Style)Application.Current.FindResource("SoftButton"),
-            Background = SurfaceKit.Over,
-            BorderBrush = SurfaceKit.Edge,
+            Style = Application.Current?.TryFindResource("SoftButton") as Style,
+            Background = danger ? SurfaceKit.DangerBg : SurfaceKit.Over,
+            BorderBrush = danger ? SurfaceKit.DangerBorder : SurfaceKit.Edge,
             BorderThickness = new Thickness(1),
-            Foreground = SurfaceKit.Ink,
+            Foreground = danger ? SurfaceKit.DangerInk : SurfaceKit.Ink,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(3)
         };
@@ -1202,22 +1279,69 @@ public partial class SettingsWindow : Window
         return btn;
     }
 
-    private DockPanel BuildActionRow(string title, UIElement? status, string buttonLabel, Action onClick)
+    internal static bool ShouldTriggerRowClick(DependencyObject? source, DependencyObject row)
     {
-        var row = new DockPanel { Height = 40 };
+        var cur = source;
+        while (cur is not null && !ReferenceEquals(cur, row))
+        {
+            if (cur is ButtonBase or ComboBox or ComboBoxItem or TextBox or PasswordBox or Slider)
+                return false;
+            cur = cur is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(cur) ?? LogicalTreeHelper.GetParent(cur)
+                : LogicalTreeHelper.GetParent(cur);
+        }
+        return true;
+    }
+
+    private Border WrapClickableRow(UIElement content, string tooltip, Action onClick, double height = 38)
+    {
+        var row = new Border
+        {
+            Child = content,
+            Height = height,
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8, 0, 8, 0),
+            Margin = new Thickness(-8, 0, -8, 0),
+            Background = Brushes.Transparent,
+            Cursor = Cursors.Hand,
+            ToolTip = tooltip
+        };
+        bool pressed = false;
+        row.MouseEnter += (_, _) => row.Background = SurfaceKit.Over;
+        row.MouseLeave += (_, _) => { pressed = false; row.Background = Brushes.Transparent; };
+        row.MouseLeftButtonDown += (_, e) =>
+        {
+            if (!ShouldTriggerRowClick(e.OriginalSource as DependencyObject, row)) return;
+            pressed = true;
+            row.Background = SurfaceKit.ColorBrush(SurfaceKit.IsLight ? "#1E000000" : "#24FFFFFF");
+        };
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            bool shouldFire = pressed && ShouldTriggerRowClick(e.OriginalSource as DependencyObject, row);
+            pressed = false;
+            row.Background = row.IsMouseOver ? SurfaceKit.Over : Brushes.Transparent;
+            if (!shouldFire) return;
+            e.Handled = true;
+            onClick();
+        };
+        return row;
+    }
+
+    private Border BuildActionRow(string title, UIElement? status, Action onClick)
+    {
+        var dock = new DockPanel();
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (status is not null) right.Children.Add(status);
-        right.Children.Add(ActionButton(buttonLabel, onClick));
+        right.Children.Add(SurfaceKit.VectorIcon("M9,5 L15.5,12 L9,19", 11.5, SurfaceKit.Muted, 1.8));
         DockPanel.SetDock(right, Dock.Right);
-        row.Children.Add(right);
-        row.Children.Add(new TextBlock
+        dock.Children.Add(right);
+        dock.Children.Add(new TextBlock
         {
             Text = title,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0),
-            ToolTip = title
+            Margin = new Thickness(0, 0, 8, 0)
         });
-        return row;
+        return WrapClickableRow(dock, title, onClick);
     }
 }

@@ -496,8 +496,8 @@ public partial class App
             return;
         }
         var target = layout.Fences.Find(f => f != fence && f.Id == "files") ?? layout.Fences.First(f => f != fence);
-        if (MessageBox.Show(I18n.F("dialog.delete_fence_body", I18n.CategoryTitle(fence), I18n.CategoryTitle(target)), I18n.T("dialog.delete_fence_title"),
-            MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        if (!SurfaceKit.Confirm(null, I18n.F("dialog.delete_fence_body", I18n.CategoryTitle(fence), I18n.CategoryTitle(target)),
+            I18n.T("dialog.delete_fence_title"), confirmLabel: I18n.T("app.delete"), isDanger: true)) return;
         Editor.Remove(fence, target);
         RefreshItems();
     }
@@ -562,8 +562,8 @@ public partial class App
     {
         if (layout.Fences.Count < 2) return;
         var target = layout.Fences.Find(f => f != fence && f.Id == "files") ?? layout.Fences.First(f => f != fence);
-        if (MessageBox.Show(I18n.F("dialog.delete_fence_body", I18n.CategoryTitle(fence), I18n.CategoryTitle(target)), I18n.T("dialog.delete_fence_title"),
-            MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        if (!SurfaceKit.Confirm(null, I18n.F("dialog.delete_fence_body", I18n.CategoryTitle(fence), I18n.CategoryTitle(target)),
+            I18n.T("dialog.delete_fence_title"), confirmLabel: I18n.T("app.delete"), isDanger: true)) return;
         Editor.Remove(fence, target);
         windows.Remove(window);
         window.Stop();
@@ -573,8 +573,8 @@ public partial class App
     internal void ForgetExternal(string id)
     {
         if (!layout.Items.TryGetValue(id, out var item) || !item.IsExternal) return;
-        if (MessageBox.Show(I18n.F("dialog.remove_external_body", item.DisplayName), I18n.T("dialog.remove_external_title"),
-            MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        if (!SurfaceKit.Confirm(null, I18n.F("dialog.remove_external_body", item.DisplayName),
+            I18n.T("dialog.remove_external_title"), confirmLabel: I18n.T("app.delete"), isDanger: true)) return;
         Editor.ForgetExternal(id);
         Images.Remove(id);
         Active.Remove(id);

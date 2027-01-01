@@ -2,10 +2,10 @@
 ; Per-user Medium-Integrity install (no UAC elevation required) with desktop-recovery safety hooks.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0-preview.22"
+  #define AppVersion "0.2.0-preview.23"
 #endif
 #ifndef AppVersionNumeric
-  #define AppVersionNumeric "0.2.0.22"
+  #define AppVersionNumeric "0.2.0.23"
 #endif
 #ifndef SourceDir
   #error SourceDir must be defined via /DSourceDir=...

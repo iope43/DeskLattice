@@ -57,12 +57,12 @@ internal static class ProcessLauncher
                     throw new FileNotFoundException(Services.I18n.T("err.launch_item_missing"));
                 name = item.DisplayName;
                 if (step.DelayMs > 0) await Task.Delay(step.DelayMs);
-                if (step.Wait == "confirm" && MessageBox.Show(Services.I18n.F("dialog.confirm_chain_step", name), Services.I18n.T("stage.pair_launch"), MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+                if (step.Wait == "confirm" && !UI.SurfaceKit.Confirm(null, Services.I18n.F("dialog.confirm_chain_step", name), Services.I18n.T("stage.pair_launch"), confirmLabel: Services.I18n.T("app.open"))) return;
                 await Open(item, step.Wait == "idle");
             }
             catch (Exception e)
             {
-                MessageBox.Show(Services.I18n.F("dialog.launch_failed", name, e.Message), Services.I18n.T("app.title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                UI.SurfaceKit.Alert(null, Services.I18n.F("dialog.launch_failed", name, e.Message), Services.I18n.T("app.title"));
                 return;
             }
         }

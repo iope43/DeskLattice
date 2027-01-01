@@ -22,6 +22,11 @@ internal static class SurfaceKit
     internal static Brush Accent => ColorBrush(IsLight ? "#FF141416" : "#FFF5F5F7");
     internal static Brush AccentInk => ColorBrush(IsLight ? "#FFF5F5F7" : "#FF141416");
     internal static Brush HighlightBlue => ColorBrush(IsLight ? "#FF2563EB" : "#FF6AA9FF");
+    internal static Brush PrimaryBg => ColorBrush(IsLight ? "#FF2563EB" : "#FF2F6FED");
+    internal static Brush PrimaryInk => Brushes.White;
+    internal static Brush DangerInk => ColorBrush(IsLight ? "#FFDC2626" : "#FFEF5350");
+    internal static Brush DangerBg => ColorBrush(IsLight ? "#18DC2626" : "#24EF5350");
+    internal static Brush DangerBorder => ColorBrush(IsLight ? "#55DC2626" : "#66EF5350");
 
     internal static void SyncMenuResources()
     {
@@ -35,6 +40,7 @@ internal static class SurfaceKit
         res["MenuPressed"] = ColorBrush(light ? "#1E000000" : "#28FFFFFF");
         res["MenuDivider"] = ColorBrush(light ? "#16000000" : "#1AFFFFFF");
         res["MenuAccent"] = ColorBrush(light ? "#FF2563EB" : "#FF6AA9FF");
+        res["MenuPrimaryBg"] = ColorBrush(light ? "#FF2563EB" : "#FF2F6FED");
         res["MenuBadgeBg"] = ColorBrush(light ? "#14000000" : "#22FFFFFF");
     }
 
@@ -73,16 +79,16 @@ internal static class SurfaceKit
         VerticalAlignment = VerticalAlignment.Center
     };
 
-    internal static Button Button(string title, Action click, bool primary = false)
+    internal static Button Button(string title, Action click, bool primary = false, bool danger = false)
     {
         var button = new Button
         {
             Content = title,
-            Style = (Style)Application.Current.FindResource("SoftButton"),
-            Foreground = primary ? AccentInk : Ink,
-            Background = primary ? Accent : Over,
-            BorderBrush = primary ? Brushes.Transparent : Edge,
-            BorderThickness = new(primary ? 0 : 1)
+            Style = Application.Current?.TryFindResource("SoftButton") as Style,
+            Foreground = danger ? DangerInk : (primary ? PrimaryInk : Ink),
+            Background = danger ? DangerBg : (primary ? PrimaryBg : Over),
+            BorderBrush = danger ? DangerBorder : (primary ? Brushes.Transparent : Edge),
+            BorderThickness = new(primary && !danger ? 0 : 1)
         };
         button.Click += (_, _) => click();
         return button;
@@ -104,19 +110,110 @@ internal static class SurfaceKit
         return line;
     }
 
-    internal static TextBox Input(string value = "") => new()
+    internal static TextBox Input(string value = "")
     {
-        Text = value,
-        BorderThickness = new(1),
-        BorderBrush = Edge,
-        Background = Over,
-        Foreground = Ink,
-        CaretBrush = Ink,
-        SelectionBrush = ColorBrush(IsLight ? "#30000000" : "#38FFFFFF"),
-        VerticalContentAlignment = VerticalAlignment.Center,
-        Padding = new(10, 7, 10, 7),
-        FontSize = 13.5
-    };
+        var style = Application.Current?.TryFindResource("SoftInput") as Style;
+        var box = new TextBox
+        {
+            Text = value,
+            SelectionBrush = ColorBrush(IsLight ? "#30000000" : "#38FFFFFF")
+        };
+        if (style is not null)
+        {
+            box.Style = style;
+        }
+        else
+        {
+            box.BorderThickness = new(1);
+            box.BorderBrush = Edge;
+            box.Background = Over;
+            box.Foreground = Ink;
+            box.CaretBrush = Ink;
+            box.VerticalContentAlignment = VerticalAlignment.Center;
+            box.Padding = new(10, 6, 10, 6);
+            box.FontSize = 13;
+        }
+        return box;
+    }
+
+    internal static PasswordBox PasswordInput(int maxLength = 512)
+    {
+        var style = Application.Current?.TryFindResource("SoftPasswordBox") as Style;
+        var box = new PasswordBox
+        {
+            MaxLength = maxLength,
+            SelectionBrush = ColorBrush(IsLight ? "#30000000" : "#38FFFFFF")
+        };
+        if (style is not null)
+        {
+            box.Style = style;
+        }
+        else
+        {
+            box.BorderThickness = new(1);
+            box.BorderBrush = Edge;
+            box.Background = Over;
+            box.Foreground = Ink;
+            box.CaretBrush = Ink;
+            box.VerticalContentAlignment = VerticalAlignment.Center;
+            box.Padding = new(10, 6, 10, 6);
+            box.FontSize = 13;
+        }
+        return box;
+    }
+
+    internal static GlassDialog CreateConfirmDialog(
+        Window? owner,
+        string message,
+        string title,
+        string? confirmLabel = null,
+        string? cancelLabel = null,
+        bool isDanger = false) =>
+        new(owner, message, title, isConfirm: true, confirmLabel, cancelLabel, isDanger);
+
+    internal static GlassDialog CreateAlertDialog(Window? owner, string message, string title) =>
+        new(owner, message, title, isConfirm: false, confirmLabel: null, cancelLabel: null, isDanger: false);
+
+    internal static bool Confirm(
+        Window? owner,
+        string message,
+        string title,
+        string? confirmLabel = null,
+        string? cancelLabel = null,
+        bool isDanger = false)
+    {
+        try
+        {
+            SyncMenuResources();
+            var dlg = CreateConfirmDialog(owner, message, title, confirmLabel, cancelLabel, isDanger);
+            return dlg.ShowDialog() == true;
+        }
+        catch
+        {
+            var icon = isDanger ? MessageBoxImage.Warning : MessageBoxImage.Question;
+            return owner is { IsLoaded: true, IsVisible: true }
+                ? MessageBox.Show(owner, message, title, MessageBoxButton.YesNo, icon, MessageBoxResult.No) == MessageBoxResult.Yes
+                : MessageBox.Show(message, title, MessageBoxButton.YesNo, icon, MessageBoxResult.No) == MessageBoxResult.Yes;
+        }
+    }
+
+    internal static void Alert(Window? owner, string message, string? title = null)
+    {
+        string caption = string.IsNullOrWhiteSpace(title) ? Services.I18n.T("app.title") : title;
+        try
+        {
+            SyncMenuResources();
+            var dlg = CreateAlertDialog(owner, message, caption);
+            dlg.ShowDialog();
+        }
+        catch
+        {
+            if (owner is { IsLoaded: true, IsVisible: true })
+                MessageBox.Show(owner, message, caption, MessageBoxButton.OK, MessageBoxImage.Information);
+            else
+                MessageBox.Show(message, caption, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
 
     internal static Image Icon(App app, string id, double size)
     {
@@ -136,6 +233,93 @@ internal static class SurfaceKit
     };
 }
 
+internal sealed class GlassDialog : Flyout
+{
+    internal Button ConfirmButton { get; }
+    internal Button? CancelButton { get; }
+    internal bool IsDanger { get; }
+
+    internal GlassDialog(
+        Window? owner,
+        string message,
+        string title,
+        bool isConfirm,
+        string? confirmLabel,
+        string? cancelLabel,
+        bool isDanger)
+        : base(420, title)
+    {
+        IsDanger = isDanger;
+        if (owner is { IsLoaded: true, IsVisible: true })
+        {
+            Owner = owner;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        else
+        {
+            Topmost = true;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+
+        Heading(title);
+
+        var bodyText = new TextBlock
+        {
+            Text = message,
+            FontSize = 13,
+            LineHeight = 20,
+            Foreground = SurfaceKit.Ink,
+            TextWrapping = TextWrapping.Wrap
+        };
+        var bodyScroll = SurfaceKit.Scroll(bodyText, 280);
+        bodyScroll.Margin = new Thickness(0, 0, 0, 14);
+        Panel.Children.Add(bodyScroll);
+
+        if (isConfirm)
+        {
+            var cancelBtn = SurfaceKit.Button(
+                cancelLabel ?? Services.I18n.T("app.cancel"),
+                () => { DialogResult = false; Close(); });
+            cancelBtn.IsCancel = true;
+            cancelBtn.Padding = new Thickness(14, 5, 14, 5);
+            CancelButton = cancelBtn;
+
+            var confirmBtn = SurfaceKit.Button(
+                confirmLabel ?? Services.I18n.T("app.done"),
+                () => { DialogResult = true; Close(); },
+                primary: !isDanger,
+                danger: isDanger);
+            confirmBtn.IsDefault = false; // Never default-confirm on Enter for safety
+            confirmBtn.Padding = new Thickness(14, 5, 14, 5);
+            confirmBtn.Margin = new Thickness(8, 0, 0, 0);
+            ConfirmButton = confirmBtn;
+
+            var bar = SurfaceKit.Row(cancelBtn, confirmBtn);
+            bar.HorizontalAlignment = HorizontalAlignment.Right;
+            Panel.Children.Add(bar);
+
+            Loaded += (_, _) => cancelBtn.Focus();
+        }
+        else
+        {
+            var okBtn = SurfaceKit.Button(
+                confirmLabel ?? Services.I18n.T("app.done"),
+                () => { DialogResult = true; Close(); },
+                primary: true);
+            okBtn.IsDefault = true;
+            okBtn.IsCancel = true;
+            okBtn.Padding = new Thickness(18, 5, 18, 5);
+            ConfirmButton = okBtn;
+
+            var bar = SurfaceKit.Row(okBtn);
+            bar.HorizontalAlignment = HorizontalAlignment.Right;
+            Panel.Children.Add(bar);
+
+            Loaded += (_, _) => okBtn.Focus();
+        }
+    }
+}
+
 internal class Flyout : Window
 {
     protected readonly StackPanel Panel = new();
@@ -145,7 +329,7 @@ internal class Flyout : Window
     protected Flyout(double width, string title, bool dismiss = false, Thickness? padding = null)
     {
         Title = title;
-        FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
+        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -168,10 +352,10 @@ internal class Flyout : Window
             Effect = new System.Windows.Media.Effects.DropShadowEffect
             {
                 Color = Colors.Black,
-                ShadowDepth = 8,
+                ShadowDepth = 5,
                 Direction = 270,
-                BlurRadius = 26,
-                Opacity = SurfaceKit.IsLight ? .18 : .48
+                BlurRadius = 20,
+                Opacity = SurfaceKit.IsLight ? .14 : .34
             }
         };
         Content = FrameBorder;
@@ -186,9 +370,9 @@ internal class Flyout : Window
             if (!SystemParameters.ClientAreaAnimation) return;
             var shift = new TranslateTransform();
             FrameBorder.RenderTransform = shift;
-            shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(5, 0, TimeSpan.FromMilliseconds(140))
+            shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(4, 0, TimeSpan.FromMilliseconds(120))
                 { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-            FrameBorder.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
+            FrameBorder.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(110)));
         };
     }
 

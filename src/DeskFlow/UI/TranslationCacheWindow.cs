@@ -32,10 +32,10 @@ internal sealed class TranslationCacheWindow : Flyout
                 Directory.CreateDirectory(TranslationCache.DefaultFolder);
                 Process.Start(new ProcessStartInfo(TranslationCache.DefaultFolder) { UseShellExecute = true });
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, I18n.T("app.title")); }
+            catch (Exception ex) { Alert(this, ex.Message, I18n.T("app.title")); }
         });
 
-        clearAllBtn = Button(I18n.T("trans.cache.clear_all"), ClearAll);
+        clearAllBtn = Button(I18n.T("trans.cache.clear_all"), ClearAll, danger: true);
         clearAllBtn.Margin = new Thickness(8, 0, 0, 0);
 
         var closeBtn = Button(I18n.T("app.close"), Close, primary: true);
@@ -106,8 +106,8 @@ internal sealed class TranslationCacheWindow : Flyout
     {
         var summary = TranslationCache.GetSummary();
         if (summary.EntryCount == 0) return;
-        if (MessageBox.Show(this, I18n.F("trans.cache.clear_confirm", summary.EntryCount),
-                I18n.T("trans.cache.title"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+        if (!Confirm(this, I18n.F("trans.cache.clear_confirm", summary.EntryCount),
+                I18n.T("trans.cache.title"), confirmLabel: I18n.T("trans.cache.clear_all"), isDanger: true))
             return;
 
         TranslationCache.ClearAll();

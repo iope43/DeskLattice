@@ -672,10 +672,48 @@ internal static class Preview19Checks
         SurfaceKit.SyncMenuResources();
         check(wpfApp.Resources[typeof(ComboBox)] is System.Windows.Style &&
               wpfApp.Resources[typeof(ComboBoxItem)] is System.Windows.Style &&
-              wpfApp.Resources[typeof(CheckBox)] is System.Windows.Style,
-            "App.xaml defines unified dark/light ComboBox, ComboBoxItem, and CheckBox styles");
+              wpfApp.Resources[typeof(CheckBox)] is System.Windows.Style &&
+              wpfApp.Resources["SoftButton"] is System.Windows.Style &&
+              wpfApp.Resources["SoftInput"] is System.Windows.Style &&
+              wpfApp.Resources["SoftPasswordBox"] is System.Windows.Style &&
+              wpfApp.Resources["MenuPrimaryBg"] is System.Windows.Media.SolidColorBrush,
+            "App.xaml defines unified dark/light ComboBox, CheckBox, SoftButton, SoftInput, SoftPasswordBox, and MenuPrimaryBg resources");
 
-        foreach (string locale in new[] { "de-DE", "ru-RU", "en-US", "ja-JP" })
+        // Verify SettingsWindow full-row click guard prevents double-triggering on embedded controls
+        {
+            var rowBorder = new System.Windows.Controls.Border();
+            var rowDock = new System.Windows.Controls.DockPanel();
+            var innerBtn = new System.Windows.Controls.Button { Content = "Refresh" };
+            var innerCombo = new System.Windows.Controls.ComboBox();
+            var innerCheck = new System.Windows.Controls.CheckBox();
+            var innerLabel = new System.Windows.Controls.TextBlock { Text = "Label" };
+            rowDock.Children.Add(innerBtn);
+            rowDock.Children.Add(innerCombo);
+            rowDock.Children.Add(innerCheck);
+            rowDock.Children.Add(innerLabel);
+            rowBorder.Child = rowDock;
+            check(!SettingsWindow.ShouldTriggerRowClick(innerBtn, rowBorder) &&
+                  !SettingsWindow.ShouldTriggerRowClick(innerCombo, rowBorder) &&
+                  !SettingsWindow.ShouldTriggerRowClick(innerCheck, rowBorder) &&
+                  SettingsWindow.ShouldTriggerRowClick(innerLabel, rowBorder) &&
+                  SettingsWindow.ShouldTriggerRowClick(rowBorder, rowBorder),
+                "SettingsWindow full-row click guard blocks embedded Button/ComboBox/CheckBox while allowing row and label clicks");
+        }
+
+        // Verify ClockWeatherWidget Loading -> Ready preserves city/pill height without layout jump
+        {
+            var cw = new ClockWeatherWidget();
+            cw.RenderWeather(null, hasCity: true, cityName: "北京", autoLocate: false, state: WeatherStateKind.Loading);
+            bool loadingStable = cw.IsCityVisible && cw.DisplayedCityText == "北京" &&
+                                 cw.DisplayedWeatherText == "--°C" && cw.WeatherPillElement.MinHeight >= 28;
+            cw.RenderWeather(new WeatherSnapshot { CityName = "北京", TemperatureC = 22, WeatherCode = 0, IsDay = true, FetchedAtUtc = DateTime.UtcNow },
+                hasCity: true, cityName: "北京", autoLocate: false, state: WeatherStateKind.Ready);
+            bool readyStable = cw.IsCityVisible && cw.DisplayedCityText == "北京" && cw.WeatherPillElement.MinHeight >= 28;
+            check(loadingStable && readyStable,
+                "ClockWeatherWidget preserves city slot and minimum pill height across Loading -> Ready");
+        }
+
+        foreach (string locale in new[] { "zh-CN", "en-US", "de-DE", "ru-RU", "ja-JP" })
         {
             I18n.SetLanguage(locale, notify: false);
             string date = ClockWeatherWidget.FormatDateLine(new DateTime(2026, 12, 30), true, true);
@@ -692,6 +730,15 @@ internal static class Preview19Checks
                 EndTime = TimeSpan.FromSeconds(180)
             };
             player.RenderSnapshot(sampleSnap);
+            var artistHostField = typeof(MediaPlayerWidget).GetField("artistClipHost", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var titleHostField = typeof(MediaPlayerWidget).GetField("titleClipHost", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var artistHost = (System.Windows.FrameworkElement)artistHostField.GetValue(player)!;
+            var titleHost = (System.Windows.FrameworkElement)titleHostField.GetValue(player)!;
+            player.RenderSnapshot(sampleSnap with { Artist = "", AlbumTitle = "" });
+            bool noArtistJump = artistHost.Visibility == System.Windows.Visibility.Visible &&
+                                titleHost.Height >= 24 && artistHost.Height >= 18;
+            player.RenderSnapshot(sampleSnap);
+
             var menu = player.BuildContextMenuForTest();
             var lyricsMenu = menu.Items.OfType<MenuItem>().FirstOrDefault(i => Equals(i.Header, I18n.T("lyrics.menu")));
             var topItems = lyricsMenu?.Items.OfType<MenuItem>().ToArray() ?? [];
@@ -699,7 +746,7 @@ internal static class Preview19Checks
             var transSub = topItems.FirstOrDefault(i => Equals(i.Header, I18n.T("lyrics.translation_group")));
             var timingSub = topItems.FirstOrDefault(i => Equals(i.Header, I18n.T("lyrics.timing_group")));
             var manageSub = topItems.FirstOrDefault(i => Equals(i.Header, I18n.T("lyrics.manage_group")));
-            check(!string.IsNullOrWhiteSpace(date) && !string.IsNullOrWhiteSpace(weather) &&
+            check(noArtistJump && !string.IsNullOrWhiteSpace(date) && !string.IsNullOrWhiteSpace(weather) &&
                   lyricsMenu is not null && topItems.Length == 8 &&
                   srcSub is not null && transSub is not null && timingSub is not null && manageSub is not null &&
                   srcSub.Items.OfType<MenuItem>().Any(i => Equals(i.Header, I18n.T("lyrics.sources_manager"))) &&
@@ -708,7 +755,7 @@ internal static class Preview19Checks
                   !transSub.Items.OfType<MenuItem>().Any(i => Equals(i.Header, I18n.T("lyrics.clear_song_trans"))) &&
                   !manageSub.Items.OfType<MenuItem>().Any(i => Equals(i.Header, I18n.T("lyrics.export_bilingual"))) &&
                   timingSub.Items.OfType<MenuItem>().Any(i => Equals(i.Header, I18n.T("lyrics.strict_sync"))),
-                $"locale {locale} renders compact 8-item lyrics menu with grouped submenus and hides translation-only actions when untranslated");
+                $"locale {locale} keeps fixed media header slots and renders compact 8-item lyrics menu");
 
             // When current track has bilingual lyrics, Clear Translation and Export Bilingual LRC appear cleanly
             typeof(MediaPlayerWidget).GetField("lyrics", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
@@ -721,7 +768,7 @@ internal static class Preview19Checks
                   manageSub2.Items.OfType<MenuItem>().Any(i => Equals(i.Header, I18n.T("lyrics.export_bilingual"))),
                 $"locale {locale} shows Clear Translation and Export Bilingual LRC when current track has translations");
 
-            // Verify TrayMenu, SettingsWindow (all 6 pages), and new dialogs instantiate & measure cleanly in long-text locales
+            // Verify TrayMenu, SettingsWindow (all 6 pages), glass confirm dialogs, and editor dialogs fit cleanly
             var traySpecs = TrayHost.BuildTrayMenuSpecs(wpfApp, _ => { });
             var settingsWin = new SettingsWindow(wpfApp);
             for (int page = 0; page < 6; page++)
@@ -735,9 +782,28 @@ internal static class Preview19Checks
             cacheDlg.Measure(new System.Windows.Size(600, 800));
             var mgrDlg = new LyricsManagerWindow(sampleSnap, "LRCLIB");
             mgrDlg.Measure(new System.Windows.Size(600, 800));
+            var dangerConfirm = SurfaceKit.CreateConfirmDialog(
+                null,
+                I18n.F("audit.confirm_body", 3, "C:\\Desktop\\a.lnk\nC:\\Desktop\\b.lnk"),
+                I18n.T("audit.confirm_title"),
+                confirmLabel: I18n.T("audit.recycle"),
+                isDanger: true);
+            dangerConfirm.Measure(new System.Windows.Size(600, 800));
+            var privacyConfirm = SurfaceKit.CreateConfirmDialog(
+                null,
+                I18n.F("trans.dialog.privacy_prompt", "DeepSeek"),
+                I18n.T("trans.dialog.privacy_title"),
+                confirmLabel: I18n.T("trans.dialog.save_enable"),
+                isDanger: false);
+            privacyConfirm.Measure(new System.Windows.Size(600, 800));
+
             check(traySpecs.Count > 0 && settingsWin.Width <= 708 &&
-                  transDlg.DesiredSize.Width <= 560 && cacheDlg.DesiredSize.Width <= 560 && mgrDlg.DesiredSize.Width <= 580,
-                $"locale {locale} tray menu, 6-page SettingsWindow, translation, cache, and lyrics manager dialogs fit cleanly");
+                  transDlg.DesiredSize.Width <= 560 && cacheDlg.DesiredSize.Width <= 560 &&
+                  mgrDlg.DesiredSize.Width <= 580 &&
+                  dangerConfirm.DesiredSize.Width <= 440 && dangerConfirm.IsDanger &&
+                  !dangerConfirm.ConfirmButton.IsDefault && dangerConfirm.CancelButton?.IsCancel == true &&
+                  !privacyConfirm.ConfirmButton.IsDefault && privacyConfirm.CancelButton?.IsCancel == true,
+                $"locale {locale} tray, 6-page SettingsWindow, dialogs, and non-default danger/privacy confirm dialogs fit cleanly");
         }
     }
 

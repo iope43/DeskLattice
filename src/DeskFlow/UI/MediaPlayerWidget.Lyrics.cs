@@ -275,7 +275,7 @@ internal sealed partial class MediaPlayerWidget
                             _ => I18n.T("lyrics.status.failed")
                         };
                         if (forceRematch && report)
-                            MessageBox.Show(I18n.F("lyrics.err.rematch_failed", lyricStatus), I18n.T("app.title"));
+                            SurfaceKit.Alert(null, I18n.F("lyrics.err.rematch_failed", lyricStatus), I18n.T("app.title"));
                         return;
                     }
 
@@ -285,7 +285,7 @@ internal sealed partial class MediaPlayerWidget
                 }
                 else if (forceRematch && report)
                 {
-                    MessageBox.Show(I18n.T("lyrics.err.no_source_enabled"), I18n.T("app.title"));
+                    SurfaceKit.Alert(null, I18n.T("lyrics.err.no_source_enabled"), I18n.T("app.title"));
                     return;
                 }
             }
@@ -352,11 +352,11 @@ internal sealed partial class MediaPlayerWidget
                 TranslationConfigStore.Save(cfg);
                 cloudTranslation = null;
                 lyricStatus += " · " + I18n.T("lyrics.status.trans_stopped");
-                MessageBox.Show(I18n.F("trans.err.stopped", reason), I18n.T("app.title"));
+                SurfaceKit.Alert(null, I18n.F("trans.err.stopped", reason), I18n.T("app.title"));
             }
             else if (report || translate)
             {
-                MessageBox.Show(I18n.T("lyrics.err.read_failed"), I18n.T("app.title"));
+                SurfaceKit.Alert(null, I18n.T("lyrics.err.read_failed"), I18n.T("app.title"));
             }
         }
         finally
@@ -389,9 +389,8 @@ internal sealed partial class MediaPlayerWidget
             ? (string.IsNullOrWhiteSpace(snapshot.Artist) ? snapshot.AlbumTitle : snapshot.Artist)
             : line.Chinese.Length > 0 ? line.Chinese : snapshot.Artist;
         artistText.ToolTip = artistText.Text;
-        var artistVis = artistText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        artistText.Visibility = artistVis;
-        artistClipHost.Visibility = artistVis;
+        artistText.Visibility = artistText.Text.Length == 0 ? Visibility.Hidden : Visibility.Visible;
+        artistClipHost.Visibility = Visibility.Visible;
 
         if (line is not null)
             ScheduleLyricAutoScroll(ComputeLineDurationMs(index));
@@ -409,9 +408,8 @@ internal sealed partial class MediaPlayerWidget
         titleText.ToolTip = snapshot.Title;
         artistText.Text = string.IsNullOrWhiteSpace(snapshot.Artist) ? snapshot.AlbumTitle : snapshot.Artist;
         artistText.ToolTip = artistText.Text;
-        var vis = artistText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        artistText.Visibility = vis;
-        artistClipHost.Visibility = vis;
+        artistText.Visibility = artistText.Text.Length == 0 ? Visibility.Hidden : Visibility.Visible;
+        artistClipHost.Visibility = Visibility.Visible;
     }
 
     private double ComputeLineDurationMs(int index)
@@ -445,7 +443,7 @@ internal sealed partial class MediaPlayerWidget
             showLyrics = true;
             LoadLyrics(report: true);
         }
-        catch (Exception ex) { MessageBox.Show(ex.Message, I18n.T("app.title")); }
+        catch (Exception ex) { SurfaceKit.Alert(null, ex.Message, I18n.T("app.title")); }
     }
 
     private void ExportBilingualLyrics(MediaSnapshot song)
@@ -467,9 +465,9 @@ internal sealed partial class MediaPlayerWidget
         try
         {
             Lyrics.ExportBilingualLrc(dialog.FileName, lyrics, song.Title, song.Artist);
-            MessageBox.Show(I18n.F("lyrics.export_done", dialog.FileName), I18n.T("app.title"));
+            SurfaceKit.Alert(null, I18n.F("lyrics.export_done", dialog.FileName), I18n.T("app.title"));
         }
-        catch (Exception ex) { MessageBox.Show(ex.Message, I18n.T("app.title")); }
+        catch (Exception ex) { SurfaceKit.Alert(null, ex.Message, I18n.T("app.title")); }
     }
 
     private void ShowText(MediaSnapshot song)
@@ -547,10 +545,12 @@ internal sealed partial class MediaPlayerWidget
 
         if (kind == TranslationProviderKind.LocalLibreTranslate)
         {
-            if (MessageBox.Show(
-                    I18n.T("trans.dialog.local_hint") + "\n\n" + I18n.T("trans.dialog.save_enable") + "?",
+            if (!SurfaceKit.Confirm(
+                    null,
+                    I18n.T("trans.dialog.local_hint"),
                     I18n.T("trans.provider.local"),
-                    MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes) != MessageBoxResult.Yes)
+                    confirmLabel: I18n.T("app.on"),
+                    isDanger: false))
                 return;
             cfg.ActiveProvider = nameof(TranslationProviderKind.LocalLibreTranslate);
             TranslationConfigStore.Save(cfg);
@@ -569,10 +569,12 @@ internal sealed partial class MediaPlayerWidget
         if (TranslationProviderCatalog.IsOnline(kind) && !cfg.OnlinePrivacyAccepted)
         {
             string name = TranslationProviderCatalog.DisplayName(kind);
-            if (MessageBox.Show(
+            if (!SurfaceKit.Confirm(
+                    null,
                     I18n.F("trans.dialog.privacy_prompt", name),
                     I18n.T("trans.dialog.privacy_title"),
-                    MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    confirmLabel: I18n.T("app.on"),
+                    isDanger: false))
                 return;
             cfg.OnlinePrivacyAccepted = true;
         }
@@ -663,7 +665,7 @@ internal sealed partial class MediaPlayerWidget
         void UpdateSource(Action change)
         {
             try { change(); showLyrics = true; LoadLyrics(); }
-            catch (Exception ex) { MessageBox.Show(ex.Message, I18n.T("app.title")); }
+            catch (Exception ex) { SurfaceKit.Alert(null, ex.Message, I18n.T("app.title")); }
         }
 
         // High-frequency primary actions (4 items)
@@ -705,7 +707,7 @@ internal sealed partial class MediaPlayerWidget
             if (picker.ShowDialog() != true) return;
             if (picker.FolderName.StartsWith(@"\\"))
             {
-                MessageBox.Show(I18n.T("lyrics.local_library_local_only"), I18n.T("app.title"));
+                SurfaceKit.Alert(null, I18n.T("lyrics.local_library_local_only"), I18n.T("app.title"));
                 return;
             }
             UpdateSource(() => Lyrics.ExtraFolder = picker.FolderName);
@@ -801,7 +803,7 @@ internal sealed partial class MediaPlayerWidget
                 SyncProgressTimer();
                 UpdateProgressVisual(DateTime.UtcNow);
             }
-            catch (Exception ex) { MessageBox.Show(ex.Message, I18n.T("app.title")); }
+            catch (Exception ex) { SurfaceKit.Alert(null, ex.Message, I18n.T("app.title")); }
         }, true, strict, I18n.T("lyrics.strict_sync_tip"));
         timingGroup.Items.Add(new Separator());
         void Shift(int ms) { offsetMs = Math.Clamp(ms, -30000, 30000); UpdateProgressVisual(DateTime.UtcNow); }
@@ -828,7 +830,7 @@ internal sealed partial class MediaPlayerWidget
                 Directory.CreateDirectory(Lyrics.Folder);
                 Process.Start(new ProcessStartInfo(Lyrics.Folder) { UseShellExecute = true });
             }
-            catch (Exception ex) { MessageBox.Show(ex.Message, I18n.T("app.title")); }
+            catch (Exception ex) { SurfaceKit.Alert(null, ex.Message, I18n.T("app.title")); }
         });
         Add(manageGroup, I18n.T("lyrics.reload"), () => LoadLyrics(report: true), named);
         Add(manageGroup, I18n.T("lyrics.clear_cache"), () =>
@@ -849,7 +851,7 @@ internal sealed partial class MediaPlayerWidget
                 catch
                 {
                     try { Process.Start(new ProcessStartInfo("https://open.spotify.com/collection/tracks") { UseShellExecute = true }); }
-                    catch (Exception ex) { MessageBox.Show(ex.Message, I18n.T("app.title")); }
+                    catch (Exception ex) { SurfaceKit.Alert(null, ex.Message, I18n.T("app.title")); }
                 }
             };
             menu.Items.Add(liked);

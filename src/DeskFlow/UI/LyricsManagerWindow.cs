@@ -212,10 +212,12 @@ internal sealed class LyricsManagerWindow : Flyout
         sourcesView.Visibility = onSources ? Visibility.Visible : Visibility.Collapsed;
         searchView.Visibility = onSources ? Visibility.Collapsed : Visibility.Visible;
 
-        tabSourcesBtn.Background = onSources ? Accent : Over;
-        tabSourcesBtn.Foreground = onSources ? AccentInk : Ink;
-        tabSearchBtn.Background = onSources ? Over : Accent;
-        tabSearchBtn.Foreground = onSources ? Ink : AccentInk;
+        tabSourcesBtn.Background = onSources ? PrimaryBg : Over;
+        tabSourcesBtn.Foreground = onSources ? PrimaryInk : Ink;
+        tabSourcesBtn.BorderThickness = new Thickness(onSources ? 0 : 1);
+        tabSearchBtn.Background = onSources ? Over : PrimaryBg;
+        tabSearchBtn.Foreground = onSources ? Ink : PrimaryInk;
+        tabSearchBtn.BorderThickness = new Thickness(onSources ? 1 : 0);
     }
 
     private void RebuildSourceRows()
@@ -391,16 +393,7 @@ internal sealed class LyricsManagerWindow : Flyout
         hint.Margin = new Thickness(0, 0, 0, 10);
         dlg.Body.Children.Add(hint);
 
-        var pw = new PasswordBox
-        {
-            BorderThickness = new Thickness(1),
-            BorderBrush = Edge,
-            Background = Over,
-            Foreground = Ink,
-            CaretBrush = Ink,
-            Padding = new Thickness(8, 6, 8, 6),
-            MaxLength = 256
-        };
+        var pw = PasswordInput(256);
         dlg.Body.Children.Add(pw);
 
         bool saved = false;
@@ -410,7 +403,7 @@ internal sealed class LyricsManagerWindow : Flyout
             settings.EnabledSources[LyricsSourceCatalog.Musixmatch] = false;
             saved = true;
             dlg.DialogResult = true;
-        });
+        }, danger: true);
         clearBtn.IsEnabled = DpapiSecretStore.IsProtected(settings.EncryptedMusixmatchApiKey);
         var cancel = Button(I18n.T("app.cancel"), dlg.Close);
         cancel.IsCancel = true;
@@ -445,7 +438,7 @@ internal sealed class LyricsManagerWindow : Flyout
             string path = OnlineLyrics.EnsureCustomProviderTemplate();
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, I18n.T("app.title")); }
+        catch (Exception ex) { Alert(this, ex.Message, I18n.T("app.title")); }
     }
 
     private void SaveSourcesAndClose()

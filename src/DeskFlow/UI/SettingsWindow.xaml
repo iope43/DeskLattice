@@ -8,23 +8,32 @@
   <Style TargetType="CheckBox" x:Key="ToggleSwitch">
    <Setter Property="Foreground" Value="{DynamicResource MenuInk}"/>
    <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="CheckBox">
-      <DockPanel Height="36" Background="Transparent">
-       <Border DockPanel.Dock="Right" x:Name="Pill" Width="36" Height="20" Background="#3A8E8E93" CornerRadius="10" VerticalAlignment="Center">
-        <Ellipse x:Name="Thumb" Width="14" Height="14" Fill="#F5F5F7" HorizontalAlignment="Left" Margin="3"/>
-       </Border>
-       <ContentPresenter VerticalAlignment="Center"/>
-      </DockPanel>
+      <Border x:Name="RowBg" Height="38" CornerRadius="8" Background="Transparent" Padding="8,0" Margin="-8,0">
+       <DockPanel Background="Transparent">
+        <Border DockPanel.Dock="Right" x:Name="Pill" Width="36" Height="20" Background="#3A8E8E93" CornerRadius="10" VerticalAlignment="Center">
+         <Ellipse x:Name="Thumb" Width="14" Height="14" Fill="#F5F5F7" HorizontalAlignment="Left" Margin="3"/>
+        </Border>
+        <ContentPresenter VerticalAlignment="Center"/>
+       </DockPanel>
+      </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsChecked" Value="True">
         <Setter TargetName="Pill" Property="Background" Value="{DynamicResource MenuAccent}"/>
         <Setter TargetName="Thumb" Property="Fill" Value="#FFFFFF"/>
         <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
        </Trigger>
-       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Opacity" Value=".88"/></Trigger>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="RowBg" Property="Background" Value="{DynamicResource MenuHover}"/>
+        <Setter TargetName="Pill" Property="Opacity" Value=".92"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="RowBg" Property="Background" Value="{DynamicResource MenuPressed}"/>
+       </Trigger>
        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -35,7 +44,7 @@
 
  <Border x:Name="OuterFrame" Margin="14" CornerRadius="16" BorderThickness="1" BorderBrush="#26FFFFFF" Background="#FA19191B">
   <Border.Effect>
-   <DropShadowEffect Color="#000000" ShadowDepth="8" Direction="270" BlurRadius="28" Opacity=".46"/>
+   <DropShadowEffect Color="#000000" ShadowDepth="5" Direction="270" BlurRadius="22" Opacity=".34"/>
   </Border.Effect>
 
   <Grid>
@@ -85,16 +94,16 @@
    <DockPanel Grid.Row="4" Margin="18,0,18,0" VerticalAlignment="Center">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
      <Button x:Name="CancelBtn" Content="取消" Style="{StaticResource SoftButton}" Margin="0,0,8,0"
-       Background="#188E8E93" BorderBrush="#2E8E8E93" BorderThickness="1"
-       Foreground="{DynamicResource MenuInk}" Padding="16,6"/>
+       Background="{DynamicResource MenuHover}" BorderBrush="{DynamicResource MenuBorder}" BorderThickness="1"
+       Foreground="{DynamicResource MenuInk}" Padding="16,5"/>
      <Button x:Name="DoneBtn" Content="完成" Style="{StaticResource SoftButton}"
-       Background="{DynamicResource MenuAccent}" BorderThickness="0"
-       Foreground="#FFFFFF" Padding="18,6"/>
+       Background="{DynamicResource MenuPrimaryBg}" BorderThickness="0"
+       Foreground="#FFFFFF" Padding="18,5"/>
     </StackPanel>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
      <Button x:Name="ResetAppearanceBtn" Content="恢复默认外观" Style="{StaticResource SoftButton}"
-       Background="#148E8E93" BorderBrush="#288E8E93" BorderThickness="1"
-       Foreground="{DynamicResource MenuInk}" Padding="12,6"/>
+       Background="{DynamicResource MenuHover}" BorderBrush="{DynamicResource MenuBorder}" BorderThickness="1"
+       Foreground="{DynamicResource MenuInk}" Padding="12,5"/>
     </StackPanel>
    </DockPanel>
   </Grid>

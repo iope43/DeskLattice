@@ -105,10 +105,10 @@ internal sealed class UnifiedMenuWindow : Window
             Effect = new DropShadowEffect
             {
                 Color = Colors.Black,
-                BlurRadius = 22,
-                ShadowDepth = 6,
+                BlurRadius = 18,
+                ShadowDepth = 4,
                 Direction = 270,
-                Opacity = light ? 0.18 : 0.44
+                Opacity = light ? 0.14 : 0.34
             }
         };
         Content = frame;

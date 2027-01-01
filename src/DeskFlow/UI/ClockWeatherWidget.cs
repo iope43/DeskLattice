@@ -146,6 +146,7 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
         {
             Child = row,
             HorizontalAlignment = HorizontalAlignment.Center,
+            MinHeight = 30,
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(11, 4, 11, 4),
             Background = TileVisuals.HitSurface,
@@ -178,10 +179,10 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
             Effect = new DropShadowEffect
             {
                 Color = Colors.Black,
-                BlurRadius = 22,
-                ShadowDepth = 6,
+                BlurRadius = 18,
+                ShadowDepth = 5,
                 Direction = 270,
-                Opacity = 0.42
+                Opacity = 0.34
             }
         };
         detailPopup = new Popup
@@ -254,11 +255,14 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
         clockText.LineHeight = Math.Ceiling(m.ClockFontSize * 1.06);
         allowDateLineByMetrics = m.EffectiveShowDateRow;
         dateText.FontSize = m.DateFontSize;
+        dateText.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        dateText.LineHeight = Math.Ceiling(m.DateFontSize * 1.32);
         currentIconSize = m.WeatherIconSize;
         weatherIconBox.Width = m.WeatherIconSize;
         weatherIconBox.Height = m.WeatherIconSize;
         cityText.FontSize = m.WeatherFontSize;
         weatherText.FontSize = m.WeatherFontSize;
+        weatherPill.MinHeight = Math.Max(28, Math.Ceiling(m.WeatherIconSize + 8));
         weatherPill.MaxWidth = Math.Max(180, m.Bounds.Width - 12);
         weatherPill.Padding = new Thickness(HorizontalAlignment == HorizontalAlignment.Left ? 0 : 11,4,11,4);
         weatherPill.Margin = new Thickness(0, m.ClockWeatherGap, 0, 0);
@@ -366,10 +370,11 @@ internal sealed class ClockWeatherWidget : StackPanel, IDisposable
         }
         else if (state == WeatherStateKind.Loading && (hasCity || autoLocate))
         {
-            cityText.Text = "";
-            cityText.Visibility = Visibility.Collapsed;
+            bool showLoadingCity = showCityName && !string.IsNullOrWhiteSpace(cityName);
+            cityText.Text = showLoadingCity ? cityName : "";
+            cityText.Visibility = showLoadingCity ? Visibility.Visible : Visibility.Collapsed;
             weatherIconBox.Child = BuildVectorIcon(WeatherIconKind.Cloudy);
-            weatherText.Text = string.IsNullOrWhiteSpace(cityName) ? I18n.T("weather.locating") : $"{cityName} --°";
+            weatherText.Text = showLoadingCity ? "--°C" : I18n.T("weather.locating");
             weatherPill.ToolTip = autoLocate
                 ? I18n.T("weather.tip_loading_auto")
                 : I18n.T("weather.tip_loading");

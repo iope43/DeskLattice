@@ -217,7 +217,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
 
         var topGrid = new Grid();
         topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
 
         var infoStack = new StackPanel
         {
@@ -257,6 +257,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         sourceBtn = new Border
         {
             Child = sourceRow,
+            Height = 20,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(3, 1, 5, 1),
             Margin = new Thickness(-3, 0, 0, 2),
@@ -278,12 +279,14 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             FontFamily = TileVisuals.StageTextFont,
             FontSize = 17.5,
             FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
             RenderTransform = titleScrollShift
         };
         titleClipHost = new MarqueeHost
         {
+            Height = 25,
             ClipToBounds = true,
             Background = Brushes.Transparent,
             Children = { titleText }
@@ -297,12 +300,14 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         {
             FontFamily = TileVisuals.StageTextFont,
             FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
             RenderTransform = artistScrollShift
         };
         artistClipHost = new MarqueeHost
         {
+            Height = 19,
             ClipToBounds = true,
             Background = Brushes.Transparent,
             Margin = new Thickness(0, 2, 0, 0),
@@ -313,7 +318,7 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
         Grid.SetColumn(infoStack, 0);
         topGrid.Children.Add(infoStack);
 
-        // Album Cover (76 DIP rounded clip)
+        // Album Cover (fixed 74x74 slot prevents horizontal/vertical shift when art loads)
         coverImage = new Image { Stretch = Stretch.UniformToFill };
         RenderOptions.SetBitmapScalingMode(coverImage, BitmapScalingMode.HighQuality);
 
@@ -345,13 +350,21 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             Effect = new DropShadowEffect
             {
                 Color = Colors.Black,
-                BlurRadius = 12,
-                ShadowDepth = 3,
+                BlurRadius = 10,
+                ShadowDepth = 2,
                 Direction = 270,
-                Opacity = 0.42
+                Opacity = 0.28
             }
         };
-        var coverBox = new Viewbox { Child = coverFrame, StretchDirection = StretchDirection.DownOnly };
+        var coverBox = new Viewbox
+        {
+            Width = 74,
+            Height = 74,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = coverFrame,
+            StretchDirection = StretchDirection.DownOnly
+        };
         Grid.SetColumn(coverBox, 1);
         topGrid.Children.Add(coverBox);
 
@@ -704,9 +717,8 @@ internal sealed partial class MediaPlayerWidget : Border, IDisposable
             titleText.ToolTip = next.Title;
             artistText.Text = string.IsNullOrWhiteSpace(next.Artist) ? next.AlbumTitle : next.Artist;
             artistText.ToolTip = artistText.Text;
-            var artistVis = string.IsNullOrWhiteSpace(artistText.Text) ? Visibility.Collapsed : Visibility.Visible;
-            artistText.Visibility = artistVis;
-            artistClipHost.Visibility = artistVis;
+            artistText.Visibility = string.IsNullOrWhiteSpace(artistText.Text) ? Visibility.Hidden : Visibility.Visible;
+            artistClipHost.Visibility = Visibility.Visible;
         }
         else
         {

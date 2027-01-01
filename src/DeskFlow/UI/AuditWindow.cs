@@ -66,8 +66,8 @@ internal sealed class AuditWindow : Flyout
         var entries = selected.ToArray();
         if (entries.Length == 0 || busy) return;
         string paths = string.Join("\n", entries.Select(f => f.Entry.Item.FilePath));
-        if (MessageBox.Show(this, I18n.F("audit.confirm_body", entries.Length, paths),
-            I18n.T("audit.confirm_title"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (!Confirm(this, I18n.F("audit.confirm_body", entries.Length, paths),
+            I18n.T("audit.confirm_title"), confirmLabel: I18n.T("audit.recycle"), isDanger: true)) return;
         busy = true;
         Panel.IsEnabled = false;
         try
@@ -75,9 +75,9 @@ internal sealed class AuditWindow : Flyout
             int count = await AuditService.RecycleConfirmed(entries);
             await app.Rescan();
             await Load(I18n.F("audit.recycled_prefix", count));
-            if (count < entries.Length) MessageBox.Show(this, I18n.T("audit.partial_warning"));
+            if (count < entries.Length) Alert(this, I18n.T("audit.partial_warning"), I18n.T("audit.title"));
         }
-        catch (Exception e) { MessageBox.Show(this, e.Message, I18n.T("audit.stopped_title")); }
+        catch (Exception e) { Alert(this, e.Message, I18n.T("audit.stopped_title")); }
         finally { busy = false; Panel.IsEnabled = true; }
     }
 }

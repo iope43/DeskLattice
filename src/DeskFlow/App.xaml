@@ -12,26 +12,112 @@
   <SolidColorBrush x:Key="MenuPressed" Color="#2CFFFFFF"/>
   <SolidColorBrush x:Key="MenuDivider" Color="#1AFFFFFF"/>
   <SolidColorBrush x:Key="MenuAccent" Color="#FF6AA9FF"/>
+  <SolidColorBrush x:Key="MenuPrimaryBg" Color="#FF2F6FED"/>
   <SolidColorBrush x:Key="MenuBadgeBg" Color="#24FFFFFF"/>
 
   <!-- Modern Soft Button -->
   <Style TargetType="Button" x:Key="SoftButton">
-   <Setter Property="Padding" Value="12,6"/>
+   <Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="MinHeight" Value="30"/>
+   <Setter Property="Padding" Value="12,5"/>
    <Setter Property="Margin" Value="2"/>
    <Setter Property="FontSize" Value="12.5"/>
    <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"/>
+   <Setter Property="HorizontalContentAlignment" Value="Center"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
       <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
-       <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+       <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
       </Border>
       <ControlTemplate.Triggers>
-       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".86"/></Trigger>
-       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".72"/></Trigger>
-       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value=".36"/></Trigger>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".88"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".74"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value=".38"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Unified Rounded Fluent TextBox (keyed so transparent search fields stay unaffected) -->
+  <Style TargetType="TextBox" x:Key="SoftInput">
+   <Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="MinHeight" Value="32"/>
+   <Setter Property="Padding" Value="10,6"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"/>
+   <Setter Property="Foreground" Value="{DynamicResource MenuInk}"/>
+   <Setter Property="CaretBrush" Value="{DynamicResource MenuInk}"/>
+   <Setter Property="Background" Value="{DynamicResource MenuHover}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource MenuBorder}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="TextBox">
+      <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+       <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+         HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
+         VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Box" Property="Background" Value="{DynamicResource MenuPressed}"/>
+       </Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True">
+        <Setter TargetName="Box" Property="Background" Value="{DynamicResource MenuHover}"/>
+        <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource MenuAccent}"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value=".42"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Unified Rounded Fluent PasswordBox -->
+  <Style TargetType="PasswordBox" x:Key="SoftPasswordBox">
+   <Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="MinHeight" Value="32"/>
+   <Setter Property="Padding" Value="10,6"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"/>
+   <Setter Property="Foreground" Value="{DynamicResource MenuInk}"/>
+   <Setter Property="CaretBrush" Value="{DynamicResource MenuInk}"/>
+   <Setter Property="Background" Value="{DynamicResource MenuHover}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource MenuBorder}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="PasswordBox">
+      <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+       <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+         HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
+         VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Box" Property="Background" Value="{DynamicResource MenuPressed}"/>
+       </Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True">
+        <Setter TargetName="Box" Property="Background" Value="{DynamicResource MenuHover}"/>
+        <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource MenuAccent}"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value=".42"/>
+       </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
     </Setter.Value>
@@ -181,7 +267,7 @@
       <Border Background="{DynamicResource MenuBg}" BorderBrush="{DynamicResource MenuBorder}"
         BorderThickness="1" CornerRadius="12" Padding="0,6" Margin="8" MinWidth="220">
        <Border.Effect>
-        <DropShadowEffect Color="#000000" ShadowDepth="6" Direction="270" BlurRadius="20" Opacity="0.34"/>
+        <DropShadowEffect Color="#000000" ShadowDepth="4" Direction="270" BlurRadius="16" Opacity="0.28"/>
        </Border.Effect>
        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
         <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
@@ -234,7 +320,7 @@
         <Border Background="{DynamicResource MenuBg}" BorderBrush="{DynamicResource MenuBorder}"
           BorderThickness="1" CornerRadius="12" Padding="0,6" Margin="8" MinWidth="210">
          <Border.Effect>
-          <DropShadowEffect Color="#000000" ShadowDepth="6" Direction="270" BlurRadius="20" Opacity="0.34"/>
+          <DropShadowEffect Color="#000000" ShadowDepth="4" Direction="270" BlurRadius="16" Opacity="0.28"/>
          </Border.Effect>
          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
           <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
@@ -465,7 +551,7 @@
           BorderThickness="1" CornerRadius="12" Padding="4,5"
           MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
          <Border.Effect>
-          <DropShadowEffect Color="#000000" ShadowDepth="6" Direction="270" BlurRadius="20" Opacity="0.34"/>
+          <DropShadowEffect Color="#000000" ShadowDepth="4" Direction="270" BlurRadius="16" Opacity="0.28"/>
          </Border.Effect>
          <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" SnapsToDevicePixels="True"
            HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">

@@ -145,7 +145,7 @@ internal sealed class EditorDialog : Flyout
             UpdateCount(); count.Text=dlg.Title;
         }
         dlg.Finish(() => {
-            if(required>0 && boxes.Count(b=>b.IsChecked==true)!=required) { MessageBox.Show(dlg,I18n.F("dialog.pick_exact_count", required)); return; }
+            if(required>0 && boxes.Count(b=>b.IsChecked==true)!=required) { Alert(dlg, I18n.F("dialog.pick_exact_count", required), title); return; }
             dlg.DialogResult=true;
         });
         return dlg.ShowDialog() == true ? boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList() : [];
@@ -189,13 +189,13 @@ internal sealed class EditorDialog : Flyout
             {
                 if (!int.TryParse(r.Delay.Text, out int ms) || ms is < 0 or > 600000)
                 {
-                    MessageBox.Show(dlg, I18n.T("dialog.delay_range_err"));
+                    Alert(dlg, I18n.T("dialog.delay_range_err"), I18n.T("dialog.chain_title"));
                     r.Delay.Focus();
                     return;
                 }
                 steps.Add(new(r.Id, ms, r.Mode.SelectedIndex switch { 1 => "idle", 2 => "confirm", _ => "delay" }));
             }
-            if (steps.All(s => s.ItemId != b.PrimaryItemId)) { MessageBox.Show(dlg, I18n.T("dialog.primary_required")); return; }
+            if (steps.All(s => s.ItemId != b.PrimaryItemId)) { Alert(dlg, I18n.T("dialog.primary_required"), I18n.T("dialog.chain_title")); return; }
             b.LaunchChain = steps;
             dlg.DialogResult = true;
         });

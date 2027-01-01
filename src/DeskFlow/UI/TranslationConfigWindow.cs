@@ -45,7 +45,7 @@ internal sealed class TranslationConfigWindow : Flyout
     internal bool ActivatedNow { get; private set; }
 
     internal TranslationConfigWindow(TranslationProviderKind? initialProvider = null)
-        : base(500, I18n.T("trans.dialog.title"))
+        : base(540, I18n.T("trans.dialog.title"))
     {
         settings = TranslationConfigStore.Load();
         Heading(I18n.T("trans.dialog.title"));
@@ -115,25 +115,14 @@ internal sealed class TranslationConfigWindow : Flyout
 
         // API Key (DPAPI encrypted)
         apiKeyLabel = Text(I18n.T("trans.dialog.api_key"), 12.5, Muted);
-        apiKeyBox = new PasswordBox
-        {
-            BorderThickness = new Thickness(1),
-            BorderBrush = Edge,
-            Background = Over,
-            Foreground = Ink,
-            CaretBrush = Ink,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Padding = new Thickness(10, 7, 10, 7),
-            FontSize = 13.5,
-            MaxLength = 512
-        };
+        apiKeyBox = PasswordInput(512);
         apiKeyPlainBox = Input();
         apiKeyPlainBox.MaxLength = 512;
         apiKeyPlainBox.Visibility = Visibility.Collapsed;
 
         toggleKeyBtn = new Button
         {
-            Style = (Style)Application.Current.FindResource("SoftButton"),
+            Style = Application.Current?.TryFindResource("SoftButton") as Style,
             Background = Over,
             BorderBrush = Edge,
             BorderThickness = new Thickness(1),
@@ -185,10 +174,16 @@ internal sealed class TranslationConfigWindow : Flyout
         statusText.Visibility = Visibility.Collapsed;
         Panel.Children.Add(statusText);
 
-        // Action bar
+        // Action rows (split utility and commit buttons so long locales like de-DE never clip)
         testBtn = Button(I18n.T("trans.dialog.test"), () => _ = TestConnectionAsync());
-        deleteBtn = Button(I18n.T("trans.dialog.delete"), DeleteCurrentProfile);
+        deleteBtn = Button(I18n.T("trans.dialog.delete"), DeleteCurrentProfile, danger: true);
         deleteBtn.Margin = new Thickness(8, 0, 0, 0);
+
+        var utilityRow = Row(testBtn, deleteBtn);
+        utilityRow.Margin = new Thickness(0, 2, 0, 8);
+        Panel.Children.Add(utilityRow);
+
+        Panel.Children.Add(new Border { Height = 1, Background = Divider, Margin = new Thickness(0, 0, 0, 10) });
 
         var cancelBtn = Button(I18n.T("app.cancel"), Close);
         cancelBtn.IsCancel = true;
@@ -197,11 +192,9 @@ internal sealed class TranslationConfigWindow : Flyout
         saveEnableBtn = Button(I18n.T("trans.dialog.save_enable"), () => SaveAndClose(enableNow: true), primary: true);
         saveEnableBtn.Margin = new Thickness(8, 0, 0, 0);
 
-        var leftActions = Row(testBtn, deleteBtn);
         var rightActions = Row(cancelBtn, saveBtn, saveEnableBtn);
-        var footer = Line(leftActions, rightActions);
-        footer.Margin = new Thickness(0, 6, 0, 0);
-        Panel.Children.Add(footer);
+        rightActions.HorizontalAlignment = HorizontalAlignment.Right;
+        Panel.Children.Add(rightActions);
 
         var startKind = initialProvider is { } p && p != TranslationProviderKind.None
             ? p
@@ -366,8 +359,8 @@ internal sealed class TranslationConfigWindow : Flyout
     {
         var kind = SelectedKind;
         string name = TranslationProviderCatalog.DisplayName(kind);
-        if (MessageBox.Show(this, I18n.F("trans.dialog.delete_confirm", name),
-                I18n.T("app.title"), MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+        if (!Confirm(this, I18n.F("trans.dialog.delete_confirm", name),
+                I18n.T("app.title"), confirmLabel: I18n.T("app.delete"), isDanger: true))
             return;
 
         TranslationConfigStore.DeleteProfile(settings, kind);
@@ -384,8 +377,8 @@ internal sealed class TranslationConfigWindow : Flyout
             if (enableNow && TranslationProviderCatalog.IsOnline(kind) && !settings.OnlinePrivacyAccepted)
             {
                 string name = TranslationProviderCatalog.DisplayName(kind);
-                if (MessageBox.Show(this, I18n.F("trans.dialog.privacy_prompt", name),
-                        I18n.T("trans.dialog.privacy_title"), MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No) != MessageBoxResult.Yes)
+                if (!Confirm(this, I18n.F("trans.dialog.privacy_prompt", name),
+                        I18n.T("trans.dialog.privacy_title"), confirmLabel: I18n.T("trans.dialog.save_enable"), isDanger: false))
                     return;
                 settings.OnlinePrivacyAccepted = true;
             }
