@@ -5,7 +5,7 @@
 <h1 align="center">DeskLattice</h1>
 
 <p align="center">
-  Organize Windows desktop icons by category, find files and apps, and arrange groups on your wallpaper.<br>
+  Windows desktop icon organizer with automatic grouping, quick search and three layouts.<br>
   <sub>Windows x64 · Preview · MIT</sub>
 </p>
 

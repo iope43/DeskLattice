@@ -2,10 +2,10 @@
   <img src="docs/images/desk-lattice.png" width="76" alt="">
 </p>
 
-<h1 align="center">DeskLattice · 桌格</h1>
+<h1 align="center">桌格 · DeskLattice</h1>
 
 <p align="center">
-  Windows 桌面图标整理工具，支持自动分类、快捷查找和自定义布局。<br>
+  Windows 桌面图标整理工具，支持自动分类、快捷查找和三种桌面布局。<br>
   <sub>Windows x64　·　预览版　·　MIT</sub>
 </p>
 
