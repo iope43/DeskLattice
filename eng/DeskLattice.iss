@@ -1,11 +1,11 @@
-﻿; DeskLattice Inno Setup 6 Installer Script (10-Language International Edition)
+; DeskLattice Inno Setup 6 Installer Script (10-Language International Edition)
 ; Per-user Medium-Integrity install (no UAC elevation required) with desktop-recovery safety hooks.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0-preview.21"
+  #define AppVersion "0.2.0-preview.22"
 #endif
 #ifndef AppVersionNumeric
-  #define AppVersionNumeric "0.2.0.21"
+  #define AppVersionNumeric "0.2.0.22"
 #endif
 #ifndef SourceDir
   #error SourceDir must be defined via /DSourceDir=...
