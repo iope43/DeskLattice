@@ -19,9 +19,9 @@
 
 ![Right Sidebar with the clock and weather in the top left and music, search, and app categories on the right](docs/images/sidebar.png)
 
-DeskLattice groups desktop shortcuts, files, and folders. Review the suggested categories before deciding whether to hide the original Windows desktop icons. **Changing a category or layout leaves the original files and their names intact.**
+**Organizing icons leaves file names and locations unchanged.** Restore the original Windows icons at any time from the tray menu.
 
-> **Development and preview status**　DeskLattice was developed with assistance from GPT Astra and Gemini Neno. This preview may contain bugs. Use it with care and back up your settings before upgrading. Please report problems through [GitHub Issues](https://github.com/iope43/DeskLattice/issues) with your DeskLattice version, Windows version, and steps to reproduce the issue. Remove personal information and API keys before posting.
+> DeskLattice was developed with help from GPT Astra and Gemini Neno. This preview may contain bugs. Use it with care. Report issues on [GitHub](https://github.com/iope43/DeskLattice/issues) with your app and Windows versions and steps to reproduce the problem. Omit personal information and API keys.
 
 <a id="start"></a>
 
@@ -40,20 +40,32 @@ The `Source code` archives are for [building from source](#build). Preview files
 2. **Choose how to display them.** Select **Apply & Take Over Desktop** to hide the original Windows icons, or **Keep Native Desktop** to leave them visible.
 3. **Find an app or file.** Press <kbd>Alt</kbd> + <kbd>Space</kbd>, type a name, select a result with the arrow keys, and press <kbd>Enter</kbd>. If another app uses the shortcut, click the DeskLattice icon in the system tray.
 
+<details>
+<summary>Display languages and shortcuts</summary>
+
 Right-click the tray icon and open **Settings → General** to change the display language, search shortcut, or sign-in options. The interface supports English, Simplified and Traditional Chinese, Japanese, Korean, German, French, Spanish, Brazilian Portuguese, and Russian.
+
+</details>
 
 <a id="layouts"></a>
 
 ## Desktop layouts
 
-Right-click the tray icon and choose **Desktop Layout**. The default **Right Sidebar**, shown above, displays one category at a time. Select a tab to switch categories.
+Open **Desktop Layout** from the tray menu. The default **Right Sidebar** uses tabs to switch categories. As of preview.22, you can drag the player independently or snap it to the icon panel. Right-click the player and choose **Reset Player Position** to move it back.
 
 | Three Columns | Free Zones |
 | :--- | :--- |
 | [![Three Columns layout](docs/images/columns.png)](docs/images/columns.png) | [![Free Zones layout](docs/images/free.png)](docs/images/free.png) |
 | Keep pinned icons on the left, favorites in the center, and the player and categories on the right. | Move and resize each group independently. Double-click its header to collapse or expand it. |
 
-<sub>These examples use preview.16 components with sample wallpaper, weather, and track information. The screenshots show the Chinese interface.</sub>
+<sub>Captured in a Windows demo window using preview.23 components, the Chinese interface, and sample wallpaper, weather, and track data.</sub>
+
+<details>
+<summary>Watch the 15-second demo · Switch categories, find an app, and move the player</summary>
+
+![Scripted demo of category switching, searching for Edge, and moving the player away from the sidebar and back](docs/images/demo.gif)
+
+</details>
 
 Save positions separately for each layout. Free Zones also remembers the size and collapsed state of each group. Loading a saved layout restores its color scheme across the desktop.
 
@@ -78,9 +90,9 @@ Suggestions in Favorites use only launches from DeskLattice. They take into acco
 
 ## Music and lyrics
 
-In Right Sidebar or Three Columns, open **Widgets** from the tray menu to enable the player. Right-click the player to follow the active app or select a specific one. Supported clients include Spotify, NetEase Cloud Music, QQ Music, Kugou, Kuwo, Soda Music, and Migu Music.
+In Right Sidebar or Three Columns, enable the player under **Widgets** in the tray menu. Right-click the player to follow the active app or select a specific one.
 
-When DeskLattice recognizes a supported client, right-click the player and open **Lyrics**. You can view the full text, rematch the track, or search for lyrics.
+When DeskLattice detects a supported client such as Spotify, NetEase Cloud Music, or QQ Music, right-click the player and choose **Lyrics** to read, rematch, or search for lyrics.
 
 | Menu | Options |
 | --- | --- |
