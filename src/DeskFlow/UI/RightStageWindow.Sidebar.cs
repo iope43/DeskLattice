@@ -66,16 +66,16 @@ internal sealed partial class RightStageWindow
             ? 0
             : (p.Media.Bounds.Height > 100 && p.WorkH >= 760 ? 194 : p.Media.Bounds.Height);
         double cardGap = showMedia ? SidebarCardGap : 0;
-        double expandedIconsH = Math.Min(
-            Math.Max(220, p.WorkH - 32 - mediaHeight - cardGap),
-            w >= 400 ? 404 : 366);
+        double outerMarginY = Math.Min(16, Math.Max(8, Math.Floor(p.WorkH * 0.03)));
+        double availForIcons = Math.Max(SidebarCollapsedHeight, p.WorkH - outerMarginY * 2 - mediaHeight - cardGap);
+        double expandedIconsH = Math.Min(availForIcons, w >= 400 ? 404 : 366);
         double iconsH = iconsCollapsed ? SidebarCollapsedHeight : expandedIconsH;
 
         double stackExpandedH = mediaHeight + cardGap + expandedIconsH;
-        double topY = Math.Floor(Math.Max(16, (p.WorkH - stackExpandedH) * .42));
+        double topY = Math.Floor(Math.Max(outerMarginY, (p.WorkH - stackExpandedH) * .42));
         double inset = Math.Clamp(p.WorkW * .026, 12, 48);
         double rightX = Math.Floor(p.WorkW - inset - w);
-        double iconsY = Math.Min(topY + mediaHeight + cardGap, Math.Max(16, p.WorkH - 16 - iconsH));
+        double iconsY = topY + mediaHeight + cardGap;
 
         var media = new MediaStageMetrics(new DipRect(rightX, topY, w, mediaHeight), showMedia);
         var right = p.Right with
